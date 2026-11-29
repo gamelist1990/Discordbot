@@ -359,11 +359,13 @@ assert.equal(draftHasConcreteAnchor(decision, conversationOnly), false);
 assert.equal(draftHasConcreteAnchor(decision, `${conversationOnly}\n${memoryBlock}`), true);
 });
 
-test('プロンプト規律: 掘り返しは記録の範囲だけ・メモはラベル貼りに使わない、が明記されている', () => {
+test('プロンプト: 記録ブロックは材料として渡す（掘り返しの制限はコード側の具体ゲートで担保）', () => {
 assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('過去の出来事（サーバーの記録）'));
-assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('渡された記録にない出来事を作って言及してはならない'));
-assert.ok(AMBIENT_SYSTEM_RULES.includes('思い出したように語るのは捏造なので禁止'));
-assert.ok(AMBIENT_SYSTEM_RULES.includes('繰り返し蒸し返したり'));
-assert.ok(AMBIENT_SYSTEM_RULES.includes('決めつけやラベル貼りに使わず'));
+assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('今の会話に出ている人について（記録メモ）'));
+assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('判断と下書きの材料に使ってください'));
+assert.ok(AMBIENT_SYSTEM_RULES.includes('渡されたメモや記録'));
+assert.ok(AMBIENT_SYSTEM_RULES.includes('参考材料として自然に使って'));
+assert.ok(!AMBIENT_SYSTEM_RULES.includes('思い出したように語るのは捏造なので禁止'));
+assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('渡された記録にない出来事を作って言及してはならない'));
 assert.ok(ADDRESSED_JUDGE_SYSTEM_PROMPT.includes('今の会話に出ている人について（記録メモ）'));
 });

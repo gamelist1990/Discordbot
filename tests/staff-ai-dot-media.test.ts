@@ -140,11 +140,15 @@ test('DotMediaDescriptionStore shares in-flight descriptions between concurrent 
     assert.equal(items[0].state, 'described');
 });
 
-test('judge and generation prompts carry the media-reading guidance', () => {
+test('judge prompt carries the media-reading guidance and the generation prompt leaves wording to the model', () => {
     assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /\[画像: …\]/);
-    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /AIかと思った/);
+    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /\[動画: …\]/);
+    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /\[音声: …\]/);
+    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /話題の判断に使ってください/);
+    // 呼びかけ判定（変更対象外）は従来どおりメディアの文脈を使う
     assert.match(ADDRESSED_JUDGE_SYSTEM_PROMPT, /AIかと思った/);
-    assert.match(AMBIENT_SYSTEM_RULES, /添付メディアは \[画像: …\]/);
+    // 生成プロンプトはメディアの扱いを細かく指定しない
+    assert.doesNotMatch(AMBIENT_SYSTEM_RULES, /添付メディアは \[画像: …\]/);
 });
 
 test('video routing: incident-size screen recordings go to the frames path, small clips may go native', () => {
@@ -246,10 +250,12 @@ test('describe budgets are thick enough to actually read the content', () => {
     assert.ok(DOT_MEDIA_LIMITS.descriptionMaxLength >= 2000);
 });
 
-test('media rules forbid parroting the poster and content-free filler over described media', () => {
-    // 2026-11-08 の実インシデントの返信が NG 例として両プロンプトに入っていること
-    assert.match(AMBIENT_SYSTEM_RULES, /オウム返し/);
-    assert.match(AMBIENT_SYSTEM_RULES, /相当な仕組みで組まれたんやな/);
-    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /メディアの中身の具体/);
-    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /なぞっただけの下書き/);
+test('media guidance: the judge prompt uses media content for its decision without parroting bans', () => {
+    // メディア内容を話題判断に使う、という土台だけを残す
+    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /\[画像: …\].*\[動画: …\].*\[音声: …\]/);
+    assert.match(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /話題の判断に使ってください/);
+    // 2026-11-08 インシデント由来の NG 実例・禁止リストは撤去されている
+    assert.doesNotMatch(AMBIENT_SYSTEM_RULES, /オウム返し/);
+    assert.doesNotMatch(AMBIENT_SYSTEM_RULES, /相当な仕組みで組まれたんやな/);
+    assert.doesNotMatch(PARTICIPATION_JUDGE_SYSTEM_PROMPT, /なぞっただけの下書き/);
 });

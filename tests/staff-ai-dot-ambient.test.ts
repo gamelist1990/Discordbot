@@ -479,19 +479,16 @@ test('typing keep-alive swallows sendTyping failures', async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 });
 
-test('ambient system rules include the concrete prohibitions (no attribute nicknames, no soliciting closers, no unprompted star talk)', () => {
-    // 属性ラベルのあだ名禁止（具体例つき）
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('夜更かしさん'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('表示名を使うか'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('ラベル・あだ名では呼ばない'));
-    // 締めの誘い文句の禁止（具体例つき）
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('勧誘する文句で締めない'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('何か話したいことある？'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('返事は、答えが終わったらそこで終わる'));
-    // 星・夜空は相手が振ったときだけ
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('星や夜空の話題・比喩は、相手が振ったときだけ'));
-    // 既存の短さ指定は維持されている
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('基本1〜2文'));
+test('ambient system rules keep only the role foundation and leave style to the model', () => {
+    // 役割と最低限の土台だけを残す（2026-11-29 のユーザー指示で細かい禁止・実例集を撤去）
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('常駐するAI'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('みんなと普通に会話'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('空気を読んで自分で判断'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('AIであることは隠さない'));
+    // 過去の事故ごとの禁止事項・実例集は残っていない
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('夜更かしさん'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('勧誘する文句で締めない'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('基本1〜2文'));
 });
 
 test('nomination basis: message-internal signals vs recent-bot-only', () => {
@@ -529,21 +526,19 @@ test('addressed threshold: recent-bot-only nominations require higher confidence
     assert.equal(shouldRespondToAddressed(null, 'recent-bot-only'), false);
 });
 
-test('participation judge prompt requires a concrete draft in reason and bans empty deflections', () => {
-    // reason に「具体的に何を言うのか」が必須であること
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('具体的に何を言うのか'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('言う内容が空の理由しか書けない場合は必ず none'));
-    // はぐらかし文の実例が NG として明記されていること
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('なんか技術的な話は、結構複雑な仕組みで動いてるんだよねぇ。'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('特定の技術的な実装については、なかなか情報掴みにくいんだよね。'));
-    // 知らない話題は参加理由にならないこと
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('知らないことは参加の理由にならない'));
-    // 雰囲気そのものへの感想は参加内容として認めないこと（2026-11-07 の「カオスな空間」実例）
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('雰囲気そのものへの感想は参加内容として認めない'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('いろんな話が飛び交う、まじでカオスな空間だよね。'));
-    // 下書きは対象発言の話題そのものの具体でなければならないこと
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('話題そのもの（人名・物・出来事などの具体）について言える内容でなければならない'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('その話題について具体的に言えることがなければ none'));
+test('participation judge prompt keeps the JSON contract and delegates draft writing to the model', () => {
+    // JSON 契約と action の意味は維持する
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('JSONだけを返してください'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('"draft"'));
+    for (const action of ['none', 'reply', 'comment', 'react', 'continue']) {
+        assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes(`- ${action}:`));
+    }
+    // 下書きはモデルが自由に書く（具体語の機械チェックはコード側に残る）
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('普通に会話するつもりで自由に書いてください'));
+    // 過去の事故ごとの禁止事項・NG 実例集は撤去されている
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('なんか技術的な話は、結構複雑な仕組みで動いてるんだよねぇ。'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('雰囲気そのものへの感想は参加内容として認めない'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('言う内容が空の理由しか書けない場合は必ず none'));
 });
 
 test('addressed judge prompt excludes open questions to the room', () => {
@@ -602,32 +597,26 @@ test('formatRecentReactions renders history for the judge and handles the empty 
     assert.ok(text.includes('🎉'));
 });
 
-test('participation judge prompt delegates reaction pacing to the model with concrete guidance', () => {
-    // 履歴が材料として渡されること
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('あなたの直近のリアクション'));
-    // 間隔は固定ルールでなくモデルが文脈で判断すること
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('人間らしい間隔を自分で判断'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('秒数の決まりは無い'));
-    // 直後の連打を避ける指針
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('直前に自分がリアクションしたばかり'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('全部の発言に付けるのは不自然'));
-    // 話題が変われば短い間隔でもよい、という人間らしい緩和
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('前回から話題が変わった'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('間隔は時計ではなく文脈で判断'));
+test('participation judge prompt lets the model judge reaction pacing and frequency', () => {
+    // 間隔・頻度は固定ルールでなくモデルが文脈で判断する
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('リアクションの間隔は'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('空気を読んで自分で判断'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('固定の間隔や回数の決まりはありません'));
+    // 絵文字の選び方は場の空気に合わせる、という最低限だけ残す
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('場の空気に合うものを1つ選ぶ'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('全部の発言に付けるのは不自然'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('秒数の決まりは無い'));
 });
 
-test('ambient system rules ban deflection with abstract words and require concrete words from the conversation', () => {
-    // はぐらかし文の NG 例が生成プロンプトにも明記されていること
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('一般論ではぐらかさない'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('なんか技術的な話は、結構複雑な仕組みで動いてるんだよねぇ。'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('特定の技術的な実装については、なかなか情報掴みにくいんだよね。'));
-    // 会話に出てきた具体的な単語を使う推奨と、同じ文型の繰り返し回避
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('具体的な単語（固有名詞や話題の語）を拾って使う'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('同じ文型・言い回しを繰り返さない'));
-    // 雰囲気の一般論に落とさず、下書きの具体をそのまま言うこと
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('サーバーの雰囲気そのものへの感想'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('この鯖の魅力だよね'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('判定の下書きにあった具体（人名・物・出来事）をそのまま短く言う'));
+test('ambient system rules ask for a natural in-place reaction instead of enumerating deflection bans', () => {
+    // 反応の自然さを肯定形で残す
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('その場に合った自然な反応'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('冗談に乗る'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('知らない話題では素直に知らないと言う'));
+    // はぐらかしの NG 実例・空の相槌の禁止リストは撤去されている
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('一般論ではぐらかさない'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('なんか技術的な話は、結構複雑な仕組みで動いてるんだよねぇ。'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('判定の下書きにあった具体（人名・物・出来事）をそのまま短く言う'));
 });
 
 test('dsh judge session: turns are append-only and prior turns stay byte-identical', () => {
@@ -778,26 +767,28 @@ test('draft concreteness gate: vague drafts are blocked, concrete drafts pass', 
     assert.equal(draftAnchorText({ ...base, action: 'comment', reason: '「引用された文」と言う' }), '引用された文');
 });
 
-test('judge prompt: draft is a separate field and concreteness is machine-enforced', () => {
+test('judge prompt: draft is a separate field holding the exact text to post', () => {
     assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('"draft"'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('機械的に却下され、参加自体が取り消される'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('下書きを放棄した判断は却下対象'));
-    // 良い下書きの実例が入っている
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('二次試験おつかれ〜！終わったんか、今日はもう休むだけやな'));
+    // 下書きは投稿する完成文そのもの（具体語の機械チェックはコード側のゲートが担保する）
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('そのまま投稿できる完成文'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('実際に投稿する文をそのまま'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('自由に書いてください'));
+    // 旧プロンプトの却下予告・NG 実例は撤去されている
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('機械的に却下され、参加自体が取り消される'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('下書きを放棄した判断は却下対象'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('二次試験おつかれ〜！終わったんか、今日はもう休むだけやな'));
 });
 
-test('ambient rules: commit to a concrete take, catchphrases are not an answer', () => {
-    // 応答の芯（肯定形の指示）
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('応答の芯'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('言い切ること'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('当たりも外れもしない言い方で逃げない'));
-    // 決め台詞・緩ませ文句は返事の代わりにしない
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('返事の代わりに使わない'));
-    // 実際に送られた濁した応答が NG 実例として入っている
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('引っかかっとるんちゃう'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('キナコ呼んだん？どうしたん？'));
-    // 良い応答の実例が入っている
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('中身じゃなくて圧やと思う'));
+test('ambient rules: AI identity, factual accuracy and web search are kept', () => {
+    // 役割の土台として残す項目
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('AIであることは隠さない'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('正確に答え'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('分からないことは分からない'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('web_search を実行して'));
+    // 決め台詞・応答の芯といった細かい規律と NG 実例は撤去されている
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('応答の芯'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('返事の代わりに使わない'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('キナコ呼んだん？どうしたん？'));
 });
 
 test('ambientMessageText marks forwards with their origin and keeps plain messages untouched', () => {
@@ -831,18 +822,16 @@ test('ambientMessageText marks forwards with their origin and keeps plain messag
     assert.equal(ambientMessageText({ content: '', guildId: 'g1' } as any), '');
 });
 
-test('rules cover forward origin, persona-bit hijacking and catchphrase recitation', () => {
-    // 転送の出所を聞き返さない（生成・判定の両方）。
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('[転送: …]'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('出所を聞き返さない'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('[転送: …]'));
-    // 無関係な話題を自分の設定に結びつけない。
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('無関係な話題を、自分のキャラ設定・経歴・持ち物・店や仕事の話に結びつけない'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('無関係な話題をペルソナ定義にある自分の設定'));
-    // 例文・口癖の読み上げと自己紹介独白の禁止（2026-11-09 の実例つき）。
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('そのまま読み上げるように使わない'));
-    assert.ok(AMBIENT_SYSTEM_RULES.includes('しゃしゃんなとか言われるけど'));
-    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('口癖・実例セリフ・自己紹介文の寄せ集めにしない'));
+test('rules: persona and memo material is reference only, and default behaviour is left to the model', () => {
+    // 話し方設定・学習した雰囲気・メモや記録は参考材料として使う
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('サーバーの話し方設定と学習した雰囲気'));
+    assert.ok(AMBIENT_SYSTEM_RULES.includes('参考材料として自然に使って'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('参加判断器'));
+    assert.ok(PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('空気を読んで自分で判断'));
+    // 転送・ペルソナ乗っ取り・口癖読み上げの個別禁止は撤去されている
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('[転送: …]'));
+    assert.ok(!AMBIENT_SYSTEM_RULES.includes('そのまま読み上げるように使わない'));
+    assert.ok(!PARTICIPATION_JUDGE_SYSTEM_PROMPT.includes('口癖・実例セリフ・自己紹介文の寄せ集めにしない'));
 });
 
 
