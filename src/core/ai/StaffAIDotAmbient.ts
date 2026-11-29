@@ -94,8 +94,8 @@ export const DOT_AMBIENT = {
     memoryStoreCacheMs: 60_000,
     memberMemoMinPending: 15,
     memberMemoIntervalMs: 20 * 60_000,
-    memberMemoUseMessages: 40,
-    memberMemoMaxTokens: 1600,
+    memberMemoUseMessages: 80,
+    memberMemoMaxTokens: 6400,
     memberMemoPendingCap: 300,
     // Medium thinking also consumes output tokens; leave room for the final JSON decision.
     judgeMaxTokens: 3072,

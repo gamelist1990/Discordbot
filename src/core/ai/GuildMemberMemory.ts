@@ -4,8 +4,8 @@ import { normalizeSearchText} from './SearchText.js';
 /**
 * メンバーごとの軽いメモ（人メモ）。
 *
-* dot常駐の観測から、活発なメンバーについて「よく話す話題・好きなもの／定番ネタ・口癖／
-* 最近の出来事」だけを短く記録し、その人が会話に出てきたときだけ判定・生成の文脈へ差し込む。
+* dot常駐の観測から、活発なメンバーについて「よく話す話題・好きなもの／話し方・口癖／
+* 生活リズム・近況／最近の出来事／定番の絡み」を具体的に記録し、その人が会話に出てきたときだけ判定・生成の文脈へ差し込む。
 * 雰囲気学習（GuildAIPersonality の learnedSummary）が「サーバー全体の空気」なのに対し、
 * こちらは「その人」についての事実メモ。記録はサーバー内の公開の会話で実際に観測された
 * ことだけに限り、センシティブな属性の推測や、属性ラベルでのあだ名化はしない。
@@ -15,7 +15,7 @@ export interface GuildMemberMemo {
 userId: string;
 /** 最新の表示名。 */
 name: string;
-/** メモ本文（200字まで）。空なら未生成（活動だけ記録されている）。 */
+/** メモ本文（600字まで）。空なら未生成（活動だけ記録されている）。 */
 memo: string;
 /** 累積の観測発言数（活動量の順位付けと保持上限の判定に使う）。 */
 messageCount: number;
@@ -34,7 +34,7 @@ export const MEMBER_MEMO_STORE_KEY = 'guild-member-memos';
 /** 保持する人数の上限。活動量の多い順に残し、超えた分は落とす。 */
 export const MEMBER_MEMOS_PER_GUILD_LIMIT = 30;
 /** 1人分のメモ本文の上限。 */
-export const MEMBER_MEMO_MAX_LENGTH = 200;
+export const MEMBER_MEMO_MAX_LENGTH = 600;
 
 export interface MemberMemoStoreAdapter {
 get(guildId: string, key: string): Promise<unknown>;
@@ -227,7 +227,7 @@ export const MEMBER_MEMO_LEARN_AUTHORS = 8;
 /** メモ生成の対象にする最低発言数（1回だけの発言では人メモを作らない）。 */
 export const MEMBER_MEMO_MIN_MESSAGES = 2;
 /** 1人あたり学習プロンプトへ渡す発言の上限。 */
-const MEMBER_MEMO_PROMPT_MESSAGES = 12;
+const MEMBER_MEMO_PROMPT_MESSAGES = 24;
 
 /** 観測を著者ごとにまとめ、メモ生成の対象（発言数の多い順・最低発言数以上）を選ぶ（純粋関数）。 */
 export function groupMemberMemoAuthors(
@@ -242,7 +242,7 @@ entry.name = observation.authorName || entry.name;
 entry.count += 1;
 if (observation.at > entry.lastAt) entry.lastAt = observation.at;
 if (entry.messages.length < MEMBER_MEMO_PROMPT_MESSAGES) {
-const text = observation.content.replace(/\s+/g, ' ').trim().slice(0, 120);
+const text = observation.content.replace(/\s+/g, ' ').trim().slice(0, 200);
 if (text) entry.messages.push(text);
 }
 byAuthor.set(observation.authorId, entry);
@@ -263,13 +263,19 @@ lastAt: entry.lastAt,
 }
 
 export const MEMBER_MEMO_LEARNING_SYSTEM_PROMPT = [
-'あなたはDiscordサーバーの会話を観測し、活発なメンバーについての短いメモを更新する係です。',
+'あなたはDiscordサーバーの会話を観測し、活発なメンバーについてのメモを更新する係です。',
 '与えられたメンバーごとの資料（既存メモと今回の発言）から、更新後のメモをJSONオブジェクトで返してください。',
 '',
-'観測資料に実際に出てきたことだけを書く。書く範囲は次の3つ:',
-'- よく話す話題・好きなもの',
-'- 定番ネタ・口癖・話し方の癖',
-'- 最近の出来事（その人が関わった具体的な出来事）',
+'観測資料に実際に出てきたことだけを、具体的に書く。書く観点は次の5つ:',
+'1. よく話す話題・関心 — 作品名・ゲーム名・固有名詞のレベルまで具体的に書く（「ゲームが好き」ではなく「マイクラの建築とレッドストーン回路の話が多い」のように）。',
+'2. 話し方・口癖・文体の特徴 — 方言、語尾、定番の言い回し、よく使う相づちやツッコミの型。',
+'3. 生活リズム・近況 — 本人が公開の場で自分から話した範囲に限る（起床・就寝の傾向、学校や仕事の近況、住んでいる地域の粒度など）。住所・本名・学校名・連絡先など特定につながる情報は書かない（下の禁止事項の範囲内）。',
+'4. 最近の具体的な出来事 — いつの話か時期感を添える（「11月下旬に〜」「先週〜」のように）。',
+'5. 他メンバーとの定番の絡み・サーバーでの役回り — 観測できる範囲で、誰とどんなやり取りが多いか、どんな場面でよく出てくるか。',
+'',
+'具体性のルール:',
+'- 抽象的な総括（「ゲームが好き」「雑談が多い」）で終わらせず、観測した固有名詞・エピソード・発言そのものに置き換える。',
+'- 裏付けのない観点は無理に埋めない。資料から確認できた観点だけを書く。',
 '',
 '書いてはいけないこと（厳守）:',
 '- センシティブな属性の推測・記録: 健康・病気・身体のこと、住所・本名・連絡先、恋愛や家庭の詳細、経済状況、政治・宗教・思想、性的指向など。公開の場の発言でもメモに含めない。',
@@ -280,8 +286,8 @@ export const MEMBER_MEMO_LEARNING_SYSTEM_PROMPT = [
 'JSONオブジェクトのみを返す。前置き・説明・コードフェンス以外の文章は付けない。',
 '{"<ユーザーID>": "メモ本文",...}',
 '- キーは資料に実在するユーザーIDだけを使うこと。資料にない人物のメモは作らない。',
-'- 1人分は200字以内、1〜3文。「よく話す話題は〜。最近は〜。」のような事実の並びにする。',
-'- 既存メモは土台として維持し、今回の資料で確認できたことを足す。繰り返し確認できたことは残し、一回限りの話題は必要に応じて落としてよい。',
+'- 1人分は600字以内、3〜6文。事実を具体的に並べた文章にする（箇条書きや改行は使わない）。',
+'- 既存メモは土台として維持し、今回の資料で確認できたことを足す。繰り返し確認できたことは残す。ただし古い近況は新しい観測で更新してよい。',
 '- 更新する材料が特にないメンバーは出力に含めない（既存メモがそのまま残る）。',
 '',
 '資料の扱い:',
