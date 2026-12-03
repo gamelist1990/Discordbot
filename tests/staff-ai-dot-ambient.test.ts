@@ -870,3 +870,9 @@ test('self repetition gate blocks paraphrased repeats of own posts only', () => 
     assert.equal(checkAmbientReply(LECTURE_2.replace('規劃', '計画'), [LECTURE_1]), 'self-repetition');
     assert.equal(checkAmbientReply('二次試験おつかれ〜！終わったんか、今日はもう休むだけやな', [LECTURE_1]), null);
 });
+
+test('meta narration gate blocks leaked reasoning about how to answer', () => {
+    assert.equal(checkAmbientReply('図書館はたぶん「六大陸」のことだと思って答えようね', []), 'meta-narration');
+    assert.equal(checkAmbientReply('それは知らんかった、今度行ってみようね', []), null, 'ordinary volitional chat is fine');
+    assert.equal(checkAmbientReply('まじ〜、それは笑うわ', []), null);
+});

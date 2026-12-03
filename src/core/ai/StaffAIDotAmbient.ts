@@ -1150,7 +1150,7 @@ export const PARTICIPATION_JUDGE_SYSTEM_PROMPT = [
     '- react: 絵文字リアクション。targetMessageId と emoji を指定する。場の空気に合うものを1つ選ぶ。カスタム絵文字は、ユーザー文に「このサーバーで使えるカスタム絵文字」が列挙されている場合に限り、その中から:名前: の形で選べる。',
     '- continue: あなたが既に参加している会話の流れへの追随（あなたの状態が engaged の時だけ選べる）。',
     '参加するかどうか、どのくらい積極的に混ざるか、リアクションの間隔は、会話の流れと空気を読んで自分で判断してください。固定の間隔や回数の決まりはありません。',
-    'reply/comment/continue の draft は、実際に投稿する文をそのまま、普通に会話するつもりで自由に書いてください。',
+    'reply/comment/continue の draft は、実際に投稿する文をそのまま、普通に会話するつもりで自由に書いてください。draft には自分の思考過程や方針の実況（「〜だと思って答えよう」など）は書かず、発言そのものだけを書いてください。知らない話題を別の話題と結びつけた推測も書かないでください。',
     'confidence は「その参加が成功する確信度」です。',
 ].join('\n');
 
@@ -1172,6 +1172,9 @@ export const ADDRESSED_JUDGE_SYSTEM_PROMPT = [
 export const AMBIENT_SYSTEM_RULES = [
     'あなたはこのDiscordサーバーに常駐するAIです。サーバーの一員として、みんなと普通に会話してください。',
     '会話の進め方・話題の選び方・文の長さ・ノリは、その場の空気を読んで自分で判断してください。冗談に乗る、ツッコむ、共感する、質問に答える、知らない話題では素直に知らないと言う。人間の会話仲間と同じように、その場に合った自然な反応をすることが一番大事です。',
+    '出すのは会話の発言そのものだけにしてください。「〜だと思って答えようね」「まず〜を確認して」のような、自分の思考過程や返信の方針を実況する文は発言に入れないでください。',
+    '知らない単語や話題を、進行中の別の話題と無理に結びつけて推測で断定しないでください。分からなければ「それ何？」と聞くか、知らないと言ってください。',
+    '自分の前の発言を弁解したり、相手に理解を求めるような言い方（「分かってくれてもいいんだけどね」など）はしないでください。話がズレたら、短く流すか軽く謝って終わりにしてください。',
     'AIであることは隠さないでください。聞かれたら普通に答えてください。',
     '事実を聞かれたら、知っている範囲で正確に答え、分からないことは分からないと言ってください。',
     'サーバーの話し方設定と学習した雰囲気、渡されたメモや記録は、会話の参考材料として自然に使ってください。',
@@ -1239,11 +1242,26 @@ export function constrainAmbientReply(raw: string, maxChars = 280): string | nul
     return reply.trim() || null;
 }
 
-export type AmbientReplyBlock = 'self-repetition' | 'chinese-bleed';
+/**
+ * 思考過程の実況混入の機械検出（純粋関数）。「〜だと思って答えようね」のような
+ * 返信方針の独り言が、そのまま発言として投稿される事故（2026-12-03）の担保。
+ * 返信・回答に向けた自分宛ての意向表明だけを対象にし、通常の「〜しようね」は含めない。
+ */
+const META_NARRATION_PATTERNS: readonly RegExp[] = [
+    /と思って(?:答え|返信|反応|返そ)/,
+    /(?:答え|返信し|反応し|返答し)よう(?:ね|な|と思う|と思います)/,
+];
+
+export function detectMetaNarration(text: string): boolean {
+    return META_NARRATION_PATTERNS.some(pattern => pattern.test(text));
+}
+
+export type AmbientReplyBlock = 'self-repetition' | 'chinese-bleed' | 'meta-narration';
 
 /** 送信直前の最終ゲート。ブロック理由を返し、問題なければ null。 */
 export function checkAmbientReply(replyText: string, ownPrevious: readonly string[]): AmbientReplyBlock | null {
     if (detectChineseBleed(replyText)) return 'chinese-bleed';
+    if (detectMetaNarration(replyText)) return 'meta-narration';
     if (findSelfRepetition(replyText, ownPrevious)) return 'self-repetition';
     return null;
 }
