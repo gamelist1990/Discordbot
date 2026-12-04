@@ -45,6 +45,8 @@ export interface ChatOptions {
     onToolCallDelta?: (call: ToolCallStreamDelta) => void;
     /** 各モデル呼び出しの送信直前に呼ばれる。表示用の prefill 進捗推定に使う。 */
     onPrefillStart?: (info: { round: number; estimatedPromptTokens: number }) => void;
+    /** 実 prefill 進捗（Strata の strata.prefill チャンク／Responses の response.prefill_progress イベント）。対応バックエンドでのみ呼ばれる。 */
+    onPrefillProgress?: (info: { round: number; done: number; total: number }) => void;
     /** Force a short ordered tool sequence once per tool round, then return to automatic selection. */
     forceToolSequence?: string[];
     /** Return a verified final answer when the caller knows this tool batch completed its task. */
@@ -526,6 +528,8 @@ export class ChatGPTClient {
 
                         const typedChunk = chunk as OpenAIChatCompletionChunk;
                         lastChunk = typedChunk;
+                        const strataPrefill = ChatGPTClient.strataPrefillOf(chunk);
+                        if (strataPrefill) this.notifyPrefillProgress(options, toolRound, strataPrefill.done, strataPrefill.total);
                         if (typedChunk.usage) capturedUsage = typedChunk.usage;
                         if (typedChunk.timings) capturedTimings = typedChunk.timings;
                         const deltaToolCalls = typedChunk.choices[0]?.delta?.tool_calls;
@@ -698,7 +702,8 @@ export class ChatGPTClient {
                     };
                     const result = await this.streamResponseApiPayload(auth, payload, (delta) => {
                         for (const item of thinkingStream ? thinkingStream.push(delta) : [delta]) deliverDelta(item);
-                    }, options?.signal, (call, complete) => this.notifyToolCallDelta(options, call, toolRound + 1, complete));
+                    }, options?.signal, (call, complete) => this.notifyToolCallDelta(options, call, toolRound + 1, complete),
+                    (done, total) => this.notifyPrefillProgress(options, toolRound, done, total));
                     for (const item of thinkingStream?.finish() ?? []) deliverDelta(item);
                     this.throwIfAborted(options?.signal);
 
@@ -978,6 +983,7 @@ export class ChatGPTClient {
         onDeltaReceive: (delta: ResponseApiStreamDelta) => void,
         signal?: AbortSignal,
         onToolCallDelta?: (call: ResponseFunctionCallItem, complete: boolean) => void,
+        onPrefillProgress?: (done: number, total: number) => void,
     ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean }> {
         this.throwIfAborted(signal);
         const client = this.createClient(auth);
@@ -1001,6 +1007,8 @@ export class ChatGPTClient {
         const sawText = (data: any): boolean => textKeys(data).some(key => textDeltaItems.has(key));
 
         const handleEvent = (data: any): void => {
+            const strataPrefill = ChatGPTClient.strataPrefillOf(data);
+            if (strataPrefill) { onPrefillProgress?.(strataPrefill.done, strataPrefill.total); return; }
             responseId = this.extractResponseId(data) ?? responseId;
 
             const eventType = typeof data?.type === 'string' ? data.type : '';
@@ -1219,6 +1227,25 @@ export class ChatGPTClient {
         try {
             options.onPrefillStart({ round, estimatedPromptTokens: estimatePromptTokensFromPayload(payload) });
         } catch (error) { Logger.debug('[ChatGPTClient] onPrefillStart callback failed:', error); }
+    }
+
+    private notifyPrefillProgress(options: ChatOptions | undefined, round: number, done: number, total: number): void {
+        if (!options?.onPrefillProgress) return;
+        if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return;
+        try {
+            options.onPrefillProgress({ round, done, total });
+        } catch (error) { Logger.debug('[ChatGPTClient] onPrefillProgress callback failed:', error); }
+    }
+
+    /** Chat chunk / Responses イベントから Strata の実 prefill 進捗を取り出す（無ければ null）。 */
+    private static strataPrefillOf(data: unknown): { done: number; total: number } | null {
+        const d = data as { strata?: { prefill?: { done?: unknown; total?: unknown } }, type?: unknown, done?: unknown, total?: unknown } | null;
+        const pf = d?.strata?.prefill;
+        if (pf && typeof pf.done === 'number' && typeof pf.total === 'number') return { done: pf.done, total: pf.total };
+        if (d?.type === 'response.prefill_progress' && typeof d.done === 'number' && typeof d.total === 'number') {
+            return { done: d.done, total: d.total };
+        }
+        return null;
     }
 
     private notifyToolCallDelta(options: ChatOptions | undefined, call: ResponseFunctionCallItem,

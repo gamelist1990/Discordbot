@@ -663,6 +663,10 @@ ${reason}` });
                 streamState.notePrefillStart(info.estimatedPromptTokens);
                 queuePreview(true);
             },
+            onPrefillProgress: (info: { round: number; done: number; total: number }) => {
+                streamState.notePrefillProgress(info.done, info.total);
+                queuePreview(true);
+            },
         } as const;
 
         try {

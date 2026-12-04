@@ -32,12 +32,24 @@ const DISCORD_LIMIT = 2000;
 const THINKING_PREVIEW_LIMIT = 200;
 
 /**
- * The backend does not report per-token prefill progress. Show only measured elapsed
- * wall time and the fact that no answer/tool delta has arrived yet.
+ * Prefill waiting display. Backends that report real per-token progress (Strata's
+ * strata.prefill, forwarded by EndPoint as response.prefill_progress) get a measured
+ * progress bar; other backends fall back to measured elapsed wall time only. Neither
+ * path ever shows inferred/estimated progress.
  */
-export function formatPrefillProgress(_promptTokens: number, elapsedMs: number): string | null {
-    if (!Number.isFinite(elapsedMs) || elapsedMs < 700) return null;
-    return `⏳ AIからの初回出力を待機中（${Math.floor(elapsedMs / 1000)}秒経過）`;
+export function formatPrefillProgress(_promptTokens: number, elapsedMs: number,
+    progress?: { done: number; total: number } | null): string | null {
+    if (!Number.isFinite(elapsedMs)) return null;
+    const seconds = Math.floor(elapsedMs / 1000);
+    if (progress && progress.total > 0 && Number.isFinite(progress.done)) {
+        const done = Math.min(Math.max(progress.done, 0), progress.total);
+        const pct = Math.floor((done / progress.total) * 100);
+        const filled = Math.floor(pct / 10);
+        const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
+        return `⏳ Prefill 中 ${bar} ${pct}%（${done.toLocaleString('en-US')} / ${progress.total.toLocaleString('en-US')} tok・${seconds}秒経過）`;
+    }
+    if (elapsedMs < 700) return null;
+    return `⏳ AIからの初回出力を待機中（${seconds}秒経過）`;
 }
 
 type ThinkingPreview = {
@@ -80,7 +92,7 @@ export class StaffAIStreamState {
     private timedOutputTokens = 0;
     private timedOutputSeconds = 0;
     private callIndex = 0;
-    private prefill: { startedAt: number } | null = null;
+    private prefill: { startedAt: number; done?: number; total?: number } | null = null;
 
     get thinkingPhaseCount(): number { return this.thinkingPhases; }
 
@@ -329,9 +341,18 @@ export class StaffAIStreamState {
         this.prefill = { startedAt: Date.now() };
     }
 
+    /** Real per-token prefill progress from the backend (never an estimate). */
+    public notePrefillProgress(done: number, total: number): void {
+        if (!this.prefill) this.prefill = { startedAt: Date.now() };
+        this.prefill.done = done;
+        this.prefill.total = total;
+    }
+
     private prefillProgressLine(now: number): string | null {
         if (!this.prefill) return null;
-        return formatPrefillProgress(0, now - this.prefill.startedAt);
+        const progress = typeof this.prefill.done === 'number' && typeof this.prefill.total === 'number'
+            ? { done: this.prefill.done, total: this.prefill.total } : null;
+        return formatPrefillProgress(0, now - this.prefill.startedAt, progress);
     }
 
     usageMetrics() {
