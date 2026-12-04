@@ -29,7 +29,7 @@ import { staffMemoryContext } from '../../../core/ai/StaffAIMemory.js';
 import { registerStaffAITools } from './ai-tools/catalog.js';
 import { isStaffDrawingRequest, isStaffImageEditRequest, buildStaffDrawingMessages } from './StaffAIDrawingIntent.js';
 import { drawingSourceVisionPart, isSafeDiscordDrawingSource, setDrawingSourceImage } from './ai-tools/drawingSource.js';
-import { protectStaffAnswerFromHistoryLeak } from './StaffAIAnswerIntegrity.js';
+import { protectStaffAnswerFromHistoryLeak, recoverStaffFinalAnswer } from './StaffAIAnswerIntegrity.js';
 import { completeStaffDrawingTool, drawImageToolDefinition, drawImageToolHandler, drawingNeedsRevision, setDrawingProgressListener, setDrawingUserBrief } from './ai-tools/drawing.js';
 import { resolveStaffModerationPermissions } from './ai-tools/moderation.js';
 import { staffMemoryToolScope } from './ai-tools/staff_memory.js';
@@ -618,6 +618,7 @@ ${reason}` });
             queuePreview(true);
         });
         const streamOptions = {
+            suppressToolTurnText: true,
             // Keep enough budget for a final answer after reasoning/tool calls.
             // A smaller limit can end a Responses stream with thinking only.
             model: config.pexAi.model, strictModel: true,
@@ -767,7 +768,11 @@ ${reason}` });
                 streamState.content = integrityChecked;
             }
             responseContent = staffFileOutputResponse(interaction, responseContent) ?? responseContent;
-            if (!responseContent.trim()) {
+            responseContent = await recoverStaffFinalAnswer(responseContent, async recoveryOptions => {
+                // Keep tool history and usage, but never concatenate a failed thought
+                // dump with the recovery answer.
+                responseContent = '';
+                streamState.content = '';
                 const recoveryMessages: OpenAIChatCompletionMessage[] = [
                     ...messages,
                     {
@@ -778,11 +783,11 @@ ${reason}` });
                 await staffMemoryToolScope.run({ guildId: interaction.guildId || 'global', userId }, () =>
                     chatManager.streamResponseText(recoveryMessages, handleResponseDelta, {
                         ...streamOptions,
-                        maxTokens: 1024,
-                        reasoningEffort: 'none',
-                        chatTemplateKwargs: { enable_thinking: false },
+                        ...recoveryOptions,
                     }));
-            }
+                return responseContent;
+            });
+            streamState.content = responseContent;
             if (!responseContent.trim()) {
                 throw new Error('The model completed without final answer text');
             }

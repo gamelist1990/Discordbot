@@ -5,9 +5,10 @@ import type { OpenAIChatCompletionChunk } from '../../../types/openai.js';
 import type { ToolExecutionStep, ToolCallStreamDelta, ResponseApiStreamDelta } from '../../../core/ai/ChatGPTClient.js';
 import type { APIEmbed } from 'discord.js';
 import { stripDiscordStreamMetadata } from '../../../core/ai/AIConversationHistory.js';
-import { ToolProtocolTextFilter, stripToolProtocolText } from '../../../core/ai/ToolProtocolTextFilter.js';
+import { ToolProtocolTextFilter } from '../../../core/ai/ToolProtocolTextFilter.js';
 import { formatDiscordResponse, clipDiscordResponse } from '../../../core/ai/DiscordResponseFormatting.js';
 import type { StaffAIProgressDetails } from './StaffAIProgressPanel.js';
+import { staffVisibleAnswer } from './StaffAIAnswerIntegrity.js';
 
 type StaffAIReply = { content: string; embeds: APIEmbed[]; allowedMentions: {parse: []};
     files?: Array<{attachment: Buffer; name: string}> };
@@ -309,7 +310,7 @@ export class StaffAIStreamState {
             : '';
         // Keep token usage at the very bottom, after optional tool progress.
         const suffix = (showThinking ? '' : status) + '\n' + footer;
-        const response = formatDiscordResponse(stripDiscordStreamMetadata(stripToolProtocolText(answer))) || (
+        const response = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer))) || (
             showThinking ? '' : isComplete ? '（応答なし）' : this.tools.length ? '処理中…' : '考え中…'
         );
         const separatorLength = showThinking && prefix && response ? 1 : 0;
@@ -357,7 +358,7 @@ export class StaffAIStreamState {
     renderDiscord(isComplete = false, answer = this.content): StaffAIReply {
         if (this.nativeCards) return this.renderNativeDiscord(isComplete, answer);
         const content = this.render(isComplete, answer);
-        const full = formatDiscordResponse(stripDiscordStreamMetadata(stripToolProtocolText(answer)));
+        const full = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer)));
         return {
             content,
             embeds: [] as [],
@@ -434,7 +435,7 @@ export class StaffAIStreamState {
             ...(fields.length ? {fields} : {}),
             footer: {text: `${speed} toks/s · ${tokens}`},
         };
-        const full = formatDiscordResponse(stripDiscordStreamMetadata(stripToolProtocolText(answer)));
+        const full = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer)));
         const overflow = full.length > DISCORD_LIMIT;
         return {content: full ? overflow ? clipDiscordResponse(full, isComplete ? 1900 : DISCORD_LIMIT)
             + (isComplete ? '\n\n全文は添付の回答ファイルをご覧ください。' : '') : full

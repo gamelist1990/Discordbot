@@ -49,6 +49,8 @@ export interface ChatOptions {
     forceToolSequence?: string[];
     /** Return a verified final answer when the caller knows this tool batch completed its task. */
     completeAfterTools?: (results: Array<{ name: string; output: string }>) => string | undefined;
+    /** Hold each turn's text until complete; tool-turn prose is narration. */
+    suppressToolTurnText?: boolean;
     signal?: AbortSignal;
     priority?: AIRequestPriority;
     /**
@@ -494,6 +496,7 @@ export class ChatGPTClient {
             for (const model of modelCandidates) {
                 const toolCallsBuffer: Map<number, ToolCallBufferItem> = new Map();
                 const protocol = new ToolProtocolTextFilter();
+                let pendingText = '';
                 let lastChunk: OpenAIChatCompletionChunk | undefined;
                 let emittedChunk = false;
                 let emittedText = false;
@@ -543,6 +546,10 @@ export class ChatGPTClient {
                             const delta = choice.delta;
                             if (delta.content) delta.content = protocol.push(delta.content);
                             if (delta.content) { emittedText = true; this.progress.getStore()?.observe(delta.content, 'text'); }
+                            if (options?.suppressToolTurnText && delta.content) {
+                                pendingText += delta.content;
+                                delta.content = '';
+                            }
                             if (delta.reasoning_content || delta.reasoning) this.progress.getStore()?.observe(delta.reasoning_content || delta.reasoning || '', 'thinking');
                         }
                         onChunkReceive(typedChunk);
@@ -552,7 +559,8 @@ export class ChatGPTClient {
                     if (tail) {
                         emittedText = true;
                         this.progress.getStore()?.observe(tail, 'text');
-                        onChunkReceive({ id: lastChunk?.id || 'text-tail', object: 'chat.completion.chunk', created: lastChunk?.created || 0, model,
+                        if (options?.suppressToolTurnText) pendingText += tail;
+                        else onChunkReceive({ id: lastChunk?.id || 'text-tail', object: 'chat.completion.chunk', created: lastChunk?.created || 0, model,
                             choices: [{ index: 0, delta: { content: tail }, finish_reason: null }] });
                     }
                     if (toolCallsBuffer.size > 0) {
@@ -572,6 +580,11 @@ export class ChatGPTClient {
                         throw new AIProgressStalledError();
                     } else if (this.forcedToolForRound(options, toolDefinitions, toolRound)) {
                         throw new Error(`Required tool was not called: ${this.forcedToolForRound(options, toolDefinitions, toolRound)}`);
+                    }
+
+                    if (options?.suppressToolTurnText && !toolCallsBuffer.size && !protocol.detected && pendingText) {
+                        onChunkReceive({ id: lastChunk?.id || 'final-text', object: 'chat.completion.chunk', created: lastChunk?.created || 0, model,
+                            choices: [{ index: 0, delta: { content: pendingText }, finish_reason: 'stop' }] });
                     }
 
                     flushUsage();
@@ -664,6 +677,7 @@ export class ChatGPTClient {
                     // every token as content. Split it here until Strata sends native reasoning.
                     const thinkingStream = options?.chatTemplateKwargs?.enable_thinking === true
                         && /ornith/i.test(model) ? new ThinkingStreamDemux() : null;
+                    let pendingText = '';
                     const deliverDelta = (delta: ResponseApiStreamDelta): void => {
                         if (toolRound > 0 && delta.type !== 'usage' && !firstContentReceived) {
                             firstContentReceived = true;
@@ -679,7 +693,8 @@ export class ChatGPTClient {
                             });
                         }
                         emittedDelta = true;
-                        onDeltaReceive(delta);
+                        if (options?.suppressToolTurnText && delta.type === 'text') pendingText += delta.text;
+                        else onDeltaReceive(delta);
                     };
                     const result = await this.streamResponseApiPayload(auth, payload, (delta) => {
                         for (const item of thinkingStream ? thinkingStream.push(delta) : [delta]) deliverDelta(item);
@@ -690,6 +705,13 @@ export class ChatGPTClient {
                     const requiredTool = this.forcedToolForRound(options, toolDefinitions, toolRound);
                     if (requiredTool && result.functionCalls.length === 0) {
                         throw new Error(`Required tool was not called: ${requiredTool}`);
+                    }
+
+                    // XML-only tool turns are not executable calls, but their preceding
+                    // prose is still narration. Never release it to a live preview.
+                    if (options?.suppressToolTurnText && !result.functionCalls.length
+                        && !result.hasToolProtocol && pendingText) {
+                        onDeltaReceive({ type: 'text', text: pendingText });
                     }
 
                     if (result.functionCalls.length > 0) {
@@ -956,7 +978,7 @@ export class ChatGPTClient {
         onDeltaReceive: (delta: ResponseApiStreamDelta) => void,
         signal?: AbortSignal,
         onToolCallDelta?: (call: ResponseFunctionCallItem, complete: boolean) => void,
-    ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[] }> {
+    ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean }> {
         this.throwIfAborted(signal);
         const client = this.createClient(auth);
         const stream = await client.responses.create(
@@ -1106,6 +1128,7 @@ export class ChatGPTClient {
             });
         return {
             responseId,
+            hasToolProtocol: protocol.detected,
             functionCalls: Array.from(functionCallsByKey.values())
                 .filter(call => call.callId && call.name),
             outputItems,

@@ -1,3 +1,35 @@
+import type { ChatOptions } from '../../../core/ai/ChatGPTClient.js';
+import { ToolProtocolTextFilter } from '../../../core/ai/ToolProtocolTextFilter.js';
+
+export function isStaffReasoningDump(answer: string): boolean {
+    return /^\s*(?:#{1,6}\s*)?(?:\*\*)?思考過程\s*[：:]/u.test(answer);
+}
+
+/** Retain only an explicitly labelled answer; unlabelled thought fails closed. */
+export function stripStaffReasoningSection(answer: string): string {
+    if (!isStaffReasoningDump(answer)) return answer;
+    const final = /\n[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?(?:最終回答|回答|返答|結論|Final Answer|Answer)(?:[ \t]*[：:][ \t]*(?:\*\*)?|(?:\*\*)?[ \t]*\r?\n)/iu.exec(answer);
+    return final ? answer.slice(final.index + final[0].length).trim() : '';
+}
+
+/** Shared by plain previews, native cards and overflow attachments. */
+export function staffVisibleAnswer(answer: string): string {
+    const protocol = new ToolProtocolTextFilter();
+    const text = protocol.push(answer) + protocol.finish();
+    return protocol.detected ? '' : stripStaffReasoningSection(text);
+}
+
+type RecoveryOptions = Pick<ChatOptions, 'maxTokens' | 'reasoningEffort' | 'chatTemplateKwargs'>;
+
+/** One recovery attempt for empty/reasoning-only final turns, never a retry loop. */
+export async function recoverStaffFinalAnswer(answer: string,
+    retry: (options: RecoveryOptions) => Promise<string>): Promise<string> {
+    if (answer.trim() && !isStaffReasoningDump(answer)) return answer;
+    return stripStaffReasoningSection(await retry({
+        maxTokens: 1024, reasoningEffort: 'none', chatTemplateKwargs: { enable_thinking: false },
+    }));
+}
+
 /**
  * Guard the /staff ai answer from echoes of Discord channel-history metadata.
  * A text-only model output must not masquerade as a fresh uploaded picture.

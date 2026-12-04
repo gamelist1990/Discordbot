@@ -126,3 +126,21 @@ test('draw_image shows image review in progress, then closes stale tool status',
     assert.doesNotMatch(state.render(true,'完了'), /実行中/);
     assert.match(state.render(true,'完了'), /失敗/);
 });
+
+test('reasoning-headed text and XML-turn narration cannot leak through either renderer or overflow files', () => {
+    for (const nativeCards of [false, true]) {
+        for (const answer of [
+            '思考過程：PRIVATE narration'.repeat(250),
+            '思考過程: PRIVATE narration\n回答：安全な回答です。',
+            'PRIVATE narration\n<tool_call><function=draw_image>PRIVATE arguments</function></tool_call>',
+        ]) {
+            const state = new StaffAIStreamState(false, nativeCards);
+            state.consumeResponse({type: 'text', text: answer});
+            for (const complete of [false, true]) {
+                const rendered = state.renderDiscord(complete);
+                assert.doesNotMatch(JSON.stringify(rendered), /PRIVATE|思考過程|tool_call/);
+                assert.equal(rendered.files, undefined);
+            }
+        }
+    }
+});
