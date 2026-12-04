@@ -4,13 +4,14 @@ import sharp from 'sharp';
 import { classifyContent } from '../src/core/anticheat/detectors/ContentSafetyDetector.ts';
 import { buildLfmModerationRequest, LFM3_MODEL, LFM_CATEGORY_RULES } from '../src/core/anticheat/LfmContentClassifier.ts';
 import { lfmResponse } from './fixtures/lfm.ts';
+import { config } from '../src/config.ts';
 
 (globalThis as any)._cacheCleanupInterval?.unref?.();
 
 const originalFetch = globalThis.fetch;
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 
-test('text-only posts go to LFM3 chat completions with a strict JSON schema', async () => {
+test('text-only posts go to the configured classifier model with a strict JSON schema', async () => {
     const calls: any[] = [];
     globalThis.fetch = (async (url: any, init: any) => {
         calls.push({ url: String(url), body: JSON.parse(String(init.body)) });
@@ -19,13 +20,13 @@ test('text-only posts go to LFM3 chat completions with a strict JSON schema', as
     const verdict = await classifyContent('お前なんか消えろ');
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /\/chat\/completions$/);
-    assert.equal(calls[0].body.model, LFM3_MODEL);
+    assert.equal(calls[0].body.model, config.pexAi.contentSafetyModel);
     assert.equal(calls[0].body.response_format.type, 'json_schema');
     assert.equal(calls[0].body.messages[1].content, 'お前なんか消えろ');
     assert.equal(verdict.harassment, 0.67);
 });
 
-test('images are sent to the same LFM3 model, never to a separate media model', async () => {
+test('images are sent to the same classifier model, never to a separate media model', async () => {
     const calls: any[] = [];
     globalThis.fetch = (async (_url: any, init: any) => {
         calls.push(JSON.parse(String(init.body)));
@@ -34,7 +35,7 @@ test('images are sent to the same LFM3 model, never to a separate media model', 
     const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).png().toBuffer();
     await classifyContent('', [`data:image/png;base64,${png.toString('base64')}`]);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].model, LFM3_MODEL);
+    assert.equal(calls[0].model, config.pexAi.contentSafetyModel);
     assert.equal(calls[0].messages[1].content.filter((part: any) => part.type === 'image_url').length, 1);
 });
 
