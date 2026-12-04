@@ -16,7 +16,7 @@ import { normalizeContentExplanation } from "../ContentExplanation.js";
 import { contentFailureReason } from "../ContentScanFailure.js";
 import { Logger } from "../../../utils/Logger.js";
 import { loadContentConversationContext } from "../ContentConversationContext.js";
-import { classifyWithLfm, buildLfmInstructions, LFM3_MODEL } from "../LfmContentClassifier.js";
+import { classifyWithLfm, withContentBatchScope, buildLfmInstructions, LFM3_MODEL } from "../LfmContentClassifier.js";
 import { getEffectiveContent, getForwardedSnapshots } from "../ForwardedContent.js";
 
 export const CONTENT_CATEGORIES = [
@@ -246,6 +246,8 @@ export interface AiRequestMetrics {
   outputTokens?: number;
   totalTokens?: number;
   tokensPerSecond?: number;
+  batchSize?: number;
+  batchIndex?: number;
 }
 
 export async function classifyContent(
@@ -278,7 +280,8 @@ export class ContentSafetyDetector implements Detector {
     const settings = context.settings.detectors[this.name];
     if (!settings?.enabled || context.isMessageDeleted?.())
       return { scoreDelta: 0, reasons: [] };
-    if (this.active >= 2) {
+    // Admit six posts for batching; the classifier limits model HTTP concurrency to two.
+    if (this.active >= 6) {
       if (this.waiting.length >= 32)
         throw new Error("Moderation queue full; message not scanned");
       await new Promise<void>((resolve, reject) => {
@@ -434,7 +437,8 @@ export class ContentSafetyDetector implements Detector {
       const contextHash = createHash("sha256").update(conversationContext).digest("hex");
       input.guard = "moderation-v3:" + policyScope + ":" + contextHash + ":" + input.guard;
       const revision = this.cache.revision(guildId);
-      const requestKey = `${guildId}:${revision}:${key}`;
+      // Distinct Discord posts must reach the batch independently, including repeated spam.
+      const requestKey = `${guildId}:${message.channelId}:${message.id}:${revision}:${key}`;
       const cached = this.cache.get(
         guildId,
         key,
@@ -457,9 +461,12 @@ export class ContentSafetyDetector implements Detector {
         shared = !!pending;
         if (!pending) {
           const aiDeadline = Date.now() + boundedNumber(options.timeoutMs, 600000, 5000, 600000);
-          const requestVerdict = (retry: boolean) => classifyContent(
-            text, frames, Math.max(1, aiDeadline - Date.now()), retry, scoring,
-            CONTENT_SAFETY_MODEL, requests, customRules, conversationContext, guildId,
+          const requestVerdict = (retry: boolean) => withContentBatchScope(
+            { channelId: message.channelId, createdTimestamp: message.createdTimestamp ?? Date.now() },
+            () => classifyContent(
+              text, frames, Math.max(1, aiDeadline - Date.now()), retry, scoring,
+              CONTENT_SAFETY_MODEL, requests, customRules, conversationContext, guildId,
+            ),
           );
           pending = requestVerdict(false).catch((error) => {
             const reason = contentFailureReason(error);

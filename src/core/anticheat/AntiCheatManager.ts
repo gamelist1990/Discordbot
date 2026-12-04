@@ -30,7 +30,7 @@ import {
     UserTrustData
 } from './types.js';
 import { TextSpamDetector } from './detectors/TextSpamDetector.js';
-import { CONTENT_CATEGORIES, CONTENT_LABELS, ContentSafetyDetector } from './detectors/ContentSafetyDetector.js';
+import { CONTENT_CATEGORIES, CONTENT_LABELS, SPAM_LABEL, ContentSafetyDetector } from './detectors/ContentSafetyDetector.js';
 import { CONTENT_VERDICT_CACHE_PATH, ContentVerdictCache } from './ContentVerdictCache.js';
 import { deleteMatchedContent } from './ContentDeletion.js';
 import { CrossChannelSpamDetector } from './detectors/CrossChannelSpamDetector.js';
@@ -2544,20 +2544,33 @@ export class AntiCheatManager {
             const isImage = item.source !== 'text';
             const scores = item.scores || {};
             const enabled = new Set(Array.isArray(metadata.enabledCategories) ? metadata.enabledCategories : CONTENT_CATEGORIES);
-            const values = CONTENT_CATEGORIES
-                .filter(category => enabled.has(category) && typeof scores[category] === 'number')
-                .map(category => {
-                    const threshold = category === 'suggestive'
-                        ? (isImage ? thresholds.imageSuggestive : thresholds.textSuggestive)
-                        : (isImage ? thresholds.image : thresholds.text);
-                    const thresholdText = typeof threshold === 'number' ? threshold.toFixed(2) : '?';
-                    return `${CONTENT_LABELS[category]} ${scores[category].toFixed(2)}/${thresholdText}`;
-                });
-            const matched = Array.isArray(item.matchedCategories) && item.matchedCategories.length
-                ? item.matchedCategories.map((category: string) => CONTENT_LABELS[category as keyof typeof CONTENT_LABELS] || category).join('、')
-                : 'なし';
-            return `${item.source}: ${values.join('｜') || 'スコア取得不可'}\n検知: ${matched}`;
+            const matched = new Set<string>(Array.isArray(item.matchedCategories) ? item.matchedCategories : []);
+            const categories = CONTENT_CATEGORIES.filter(category => enabled.has(category) && typeof scores[category] === 'number');
+            const hits = categories.filter(category => matched.has(category)).map(category => {
+                const threshold = category === 'suggestive'
+                    ? (isImage ? thresholds.imageSuggestive : thresholds.textSuggestive)
+                    : (isImage ? thresholds.image : thresholds.text);
+                return `🚨 ${CONTENT_LABELS[category]} **${scores[category].toFixed(2)}** / ${typeof threshold === 'number' ? threshold.toFixed(2) : '?'}`;
+            });
+            if (item.spamMatched && typeof scores.spam === 'number') {
+                const threshold = isImage ? thresholds.image : thresholds.text;
+                hits.push(`🚨 ${SPAM_LABEL} **${scores.spam.toFixed(2)}** / ${typeof threshold === 'number' ? threshold.toFixed(2) : '?'}`);
+            }
+            const rest = categories.filter(category => !matched.has(category))
+                .map(category => `${CONTENT_LABELS[category]} ${scores[category].toFixed(2)}`);
+            if (!item.spamMatched && typeof scores.spam === 'number') rest.push(`${SPAM_LABEL} ${scores.spam.toFixed(2)}`);
+            return `${item.source}:\n${[...hits, rest.join(' · ')].filter(Boolean).join('\n') || 'スコア取得不可'}`;
         });
+        const title = error ? '⚠️ AI判定：判定失敗'
+            : metadata.stoppedBecauseDeleted ? '🗑️ AI判定：投稿削除により中止'
+            : metadata.errors?.length ? '⚠️ AI判定：一部の判定が未完了'
+            : result.reasons.length ? '🚨 AI判定：検知あり'
+            : analyses.length ? '✅ AI判定：検知なし' : 'ℹ️ AI判定：判定対象なし';
+        const batchSize = Math.max(1, ...requests.map((request: any) => request.batchSize || 1));
+        const model = `${metadata.model || '取得不可'}${batchSize > 1 ? `（一括判定 ${batchSize}件）` : ''}`;
+        const attachmentCount = this.getAttachmentLines(message).length;
+        const preview = `${message.content ? spoilerText(message.content.slice(0, 300)) : '（テキストなし）'}${attachmentCount ? `\n📎 画像${attachmentCount}点` : ''}`;
+        const pointsReasons = [...new Set(analyses.map((item: any) => item.scores?.pointsReason).filter(Boolean))];
         const count = (key: string) => requests.length && requests.every((item: any) => typeof item[key] === 'number')
             ? requests.reduce((sum: number, item: any) => sum + item[key], 0).toString() : '取得不可';
         const details = {
@@ -2568,21 +2581,24 @@ export class AntiCheatManager {
             ...metadata,
         };
         const embed = new EmbedBuilder()
-            .setTitle('AI判定ログ')
-            .setColor(error ? Colors.Orange : result.reasons.length ? Colors.Red : Colors.Blue)
+            .setTitle(title)
+            .setColor(metadata.stoppedBecauseDeleted ? Colors.Grey : error || metadata.errors?.length ? Colors.Orange : result.reasons.length ? Colors.Red : Colors.Blue)
             .setTimestamp()
             .setDescription((error || explanations.join('\n') || status).slice(0, 2000))
             .addFields(
                 { name: '判定', value: status, inline: true },
-                { name: 'モデル', value: String(metadata.model || '取得不可').slice(0, 100), inline: true },
+                { name: 'モデル', value: model.slice(0, 1024), inline: true },
                 { name: '経過時間（待機含む）', value: `${(elapsedMs / 1000).toFixed(3)} 秒`, inline: true },
-                { name: '投稿', value: `[メッセージ](${message.url})\nユーザーID: ${message.author.id}`, inline: false },
+                { name: '投稿者', value: `${message.member?.displayName || message.author.username} (@${message.author.username})\nID: ${message.author.id}`.slice(0, 1024), inline: false },
+                { name: '本文プレビュー', value: preview, inline: false },
+                { name: '投稿', value: `[メッセージ](${message.url})`, inline: false },
                 { name: 'カテゴリ別スコア / しきい値', value: (scoreLines.join('\n') || '判定スコアなし').slice(0, 1024), inline: false },
                 { name: 'トークン（入力 / 出力 / 合計）', value: `${count('inputTokens')} / ${count('outputTokens')} / ${count('totalTokens')}`, inline: false },
                 { name: 'tok/s（出力数 ÷ リクエスト全体時間）', value: (requests.map((item: any, index: number) => `${index + 1}: ${typeof item.tokensPerSecond === 'number' ? item.tokensPerSecond.toFixed(2) : '取得不可'}`).join(' / ') || 'API呼び出しなし').slice(0, 1024), inline: false },
                 { name: 'キャッシュ', value: (analyses.map((item: any) => `${item.source}: ${item.cache}`).join(' / ') || 'なし').slice(0, 1024), inline: false },
-                { name: '加点 / リクエスト数', value: `${result.scoreDelta} 点 / ${requests.length} 回`, inline: true },
+                { name: result.scoreDelta > 0 ? 'リクエスト数' : '加点 / リクエスト数', value: result.scoreDelta > 0 ? `${requests.length} 回` : `${result.scoreDelta} 点 / ${requests.length} 回`, inline: true },
             );
+        if (result.scoreDelta > 0) embed.addFields({ name: '加点', value: `${result.scoreDelta} 点${pointsReasons.length ? `\n${pointsReasons.join(' / ')}` : ''}`.slice(0, 1024), inline: false });
         await channel.send({
             embeds: [embed], allowedMentions: { parse: [] },
             files: [new AttachmentBuilder(Buffer.from(JSON.stringify(details, null, 2), 'utf8'), { name: `ai-decision-${message.id}.json` })],

@@ -58,7 +58,7 @@ export async function repostWithSpoilers(message: Message, repost: NonNullable<D
         .setAuthor({ name: `${message.member?.displayName || message.author.username} (@${message.author.username})`.slice(0, 256) })
         .setDescription(description)
         .addFields({ name: '投稿ユーザー', value: `<@${message.author.id}> / ID: ${message.author.id}` },
-            { name: '検知カテゴリ（AI推定）', value: repost.categories.join('・') })
+            { name: '検知カテゴリ', value: (repost.categories.join('・') || 'なし').slice(0, 1024) })
         .setFooter({ text: `元投稿ID: ${message.id} • Botによる代理投稿` })
         .setTimestamp(message.createdAt);
     if (repost.aiExplanation) embed.addFields({ name: 'AIの判定理由（参考）', value: displayContentExplanation(repost.aiExplanation).slice(0, 1024) });

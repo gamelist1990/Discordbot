@@ -114,6 +114,7 @@ test('repost identifies author, hides media and succeeds before original deletio
     assert.ok(mock.payload().files[0].name.startsWith('SPOILER_'));
     const embed = mock.payload().embeds[0].toJSON();
     assert.equal(embed.image, undefined);
+    assert.equal(embed.fields.find((field: any) => field.name === '検知カテゴリ')?.value, 'H系');
     assert.ok(embed.author.name.includes('投稿者'));
     assert.ok(embed.fields[0].value.includes('456'));
     assert.equal(embed.fields.find((field: any) => field.name === 'AIの判定理由（参考）')?.value, '性的なポーズが強調されているため。');
