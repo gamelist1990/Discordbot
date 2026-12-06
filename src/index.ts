@@ -154,6 +154,17 @@ async function main() {
         // Bot を準備完了にマーク
         await statusManager.markReady(botClient.getGuildCount());
 
+        // ギルド専用サンドボックス（Staff AI の sandbox_exec）用の egress proxy。
+        // 起動失敗は Bot 本体を止めない（sandbox_exec 側で必要時に再試行される）。
+        try {
+            const { ensureEgressProxy } = await import('./core/sandbox/EgressProxy.js');
+            const proxy = await ensureEgressProxy();
+            const { describeSandboxRunner } = await import('./core/sandbox/SandboxRunner.js');
+            Logger.info(`🛡️ サンドボックス egress proxy: ${proxy.url}（runner: ${describeSandboxRunner()}）`);
+        } catch (error) {
+            Logger.warn('[Sandbox] egress proxy を起動できませんでした（Botは継続します）:', error);
+        }
+
         // Guild 専用連携を起動
         const integrationModule = await import('./integrations/guild890315487962095637/index.js');
         guild890315487962095637Integration = integrationModule.guild890315487962095637Integration;
@@ -253,6 +264,11 @@ async function shutdown(): Promise<void> {
         const { dotStatusStats } = await import('./core/status/DotStatusStats.js');
         await dotStatusStats.flush();
     } catch { /* 初期化前に終了した場合は何もしない */ }
+
+    try {
+        const { stopEgressProxy } = await import('./core/sandbox/EgressProxy.js');
+        await stopEgressProxy();
+    } catch { /* プロキシ未起動なら何もしない */ }
 
     if (guild890315487962095637Integration) {
         await guild890315487962095637Integration.destroy();

@@ -14,6 +14,7 @@ import { searchMangaDefinition, searchMangaHandler } from './mangaSearch.js';
 import { searchAnimeDefinition, searchAnimeHandler } from './animeSearch.js';
 import { fetchPublicUrlDefinition, fetchPublicUrlHandler } from './fetchPublicUrl.js';
 import { bashCalculationDefinition, bashCalculationHandler } from './calculate.js';
+import { sandboxExecDefinition, sandboxExecHandler } from './sandbox_exec.js';
 import { drawImageToolDefinition, drawImageToolHandler } from './drawing.js';
 import { roleMembersToolDefinition, roleMembersToolHandler } from './roleMembers.js';
 import {
@@ -30,6 +31,7 @@ const COMPACT_DESCRIPTIONS: Record<string, string> = {
     manage_memory: 'dailyはrecall。server_memosは共有メモの検索・一覧・取得・作成・更新・削除。個人プロフィールは保存しない。変更は明示依頼時だけ。記録なしを再試行しない。',
     manage_schedule: '本人の一回限りの予約をcreate/list/cancel。reminderは通知、taskは指定時刻に公開情報の調査・計算・文章生成を実行し本人にメンション。先に調査せず自己完結したtaskを保存。channel_idで別チャンネル可。日時は現在時計と日本時間を基準に、曖昧・過去は確認。保存成功後だけ完了と伝える。',
     calculate_bash: '計算専用Bash。小数・巨大整数はbc -lでscaleを指定（角度はラジアン）。許可形式はechoによる整数演算、printfからbc -lへのパイプ、引用付きbcヒアドキュメント。任意コマンド・ファイル・ネット・Python不可。5秒・128MiBまで。',
+    sandbox_exec: 'サーバー専用サンドボックスでシェル実行。cwdは使い捨て（空）、$GUILD_HOME（cwdから../../home）だけサーバーごとに永続。network既定none（カーネル遮断）、proxyは許可ドメインのみの協調プロキシ。既定30秒・最大120秒、出力各64KiB。runnerがplainなら隔離なしの制限実行なので、本物の隔離が必要な処理は成功と断定しない。',
     draw_image: 'SVGで画像生成。ユーザーが写真を添付してサムネイル・デコレーション・編集を頼んだ場合は、元画像を残したまま透明SVGを重ねて編集できる。投稿後に視覚レビューと最大3回の改善。',
     list_role_members: 'Discordの指定ロールの所属メンバーを名前・ID・アイコンURL付きで取得。ロール名・<@&ID>・ロールIDに対応。メンバーIDが不明でも検索でき、next_afterによる続き取得に対応。',
     fetch_url: '公開URLをNode fetchで取得しHTML本文をMarkdown化。Chrome不要。rawはソース、browserはJS描画が必要な場合だけの任意機能。ローカルIPは禁止。URLは正確に転記。',
@@ -75,6 +77,7 @@ export function registerStaffAITools(
         [fetchPublicUrlDefinition, fetchPublicUrlHandler],
         [staffOutputFileDefinition, staffOutputFileHandler],
         [bashCalculationDefinition, bashCalculationHandler],
+        [sandboxExecDefinition, sandboxExecHandler],
         [drawImageToolDefinition, drawImageToolHandler],
         ...moderationTools,
     ];
