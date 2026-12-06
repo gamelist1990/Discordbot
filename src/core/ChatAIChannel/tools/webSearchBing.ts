@@ -55,7 +55,7 @@ export const webSearchHandler: ToolHandler = async (args) => {
 
     const count = Math.min(Math.max(Math.trunc(Number(args?.count ?? 10)) || 10, 1), 20);
     const offset = Math.min(Math.max(Math.trunc(Number(args?.offset ?? 0)) || 0, 0), 100);
-    const endpoint = `${config.pexAi.endpoint.replace(/\/$/, '')}/web/search`;
+    const endpoint = `${config.pexAi.webSearchEndpoint!.replace(/\/$/, '')}/web/search`;
     const body = {
         query,
         count,
@@ -82,8 +82,8 @@ export const webSearchHandler: ToolHandler = async (args) => {
             signal: AbortSignal.timeout(45_000),
         });
         if (!response.ok) {
-            const detail = (await response.text()).slice(0, 500);
-            return `SEARCH_ERROR: PEX Server HTTP ${response.status}${detail ? `: ${detail}` : ''}`;
+            await response.body?.cancel();
+            return `SEARCH_ERROR: PEX検索API HTTP ${response.status}`;
         }
         const data = await response.json() as WebSearchResponse;
         if (!Array.isArray(data.results)) return 'SEARCH_ERROR: 検索APIの応答形式が不正です。結果0件とは区別してください。';
@@ -97,7 +97,9 @@ export const webSearchHandler: ToolHandler = async (args) => {
         // Preserve the endpoint's structured source/snippet/body distinctions.
         if (typeof data.markdown === 'string' && data.markdown.trim()) {
             const markdown = data.markdown.trim();
-            return markdown.length > 48_000 ? markdown.slice(0, 48_000) + '\n\n[検索応答は文字数上限で省略]' : markdown;
+            if (markdown.length <= 8_000) return markdown;
+            const refs = results.slice(0, 6).map(row => `- [${row.title}](${row.url})`).join('\n');
+            return `検索元（本文と検索スニペットを区別してください）:\n${refs}\n\n${markdown.slice(0, 7_000)}\n\n[検索応答は文字数上限で省略]`;
         }
         // Older endpoints still produce explicit, readable Markdown.
         const output = results.map(entry =>
