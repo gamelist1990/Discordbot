@@ -32,6 +32,7 @@ const sample = {
     chapters: 60,
     volumes: 8,
     status: 'FINISHED',
+    format: 'MANGA',
     year: 2018,
     cover_image: 'https://example.test/cover.jpg',
     url: 'https://anilist.co/manga/1',
@@ -117,7 +118,7 @@ test('search_manga formats numbered results with metadata and links', async () =
         const output = String(await searchMangaHandler({ query: 'school' }));
         assert.match(output, /^漫画の検索結果 2件:/);
         assert.match(output, /1\. Skip and Loafer（スキップとローファー）/);
-        assert.match(output, /スコア: 82 \/ 状態: FINISHED \/ 話数: 60 \/ 巻数: 8 \/ 発表年: 2018/);
+        assert.match(output, /スコア: 82 \/ 状態: FINISHED \/ 形式: MANGA \/ 話数: 60 \/ 巻数: 8 \/ 発表年: 2018/);
         assert.match(output, /ジャンル: Romance, Drama/);
         assert.match(output, /タグ: School, Coming of Age/);
         assert.match(output, /あらすじ: A cheerful country girl/);
@@ -216,9 +217,39 @@ test('search_manga is registered in the Staff AI catalog with an all-optional sc
     const entry = registered.find(tool => tool.name === 'search_manga');
     assert.ok(entry);
     assert.deepEqual(Object.keys(entry!.definition.function.parameters.properties).sort(), [
-        'exclude_genres', 'genres', 'limit', 'min_score', 'query', 'sort', 'status', 'tags',
+        'exclude_genres', 'genres', 'include_novels', 'limit', 'min_score', 'query', 'sort', 'status', 'tags',
     ]);
     assert.equal(entry!.definition.function.parameters.required, undefined);
     assert.match(entry!.definition.function.description, /漫画/);
+    assert.match(entry!.definition.function.description, /ライトノベル/);
     assert.equal(searchMangaDefinition.function.name, 'search_manga');
+});
+
+test('search_manga guides the model to keep mood words out of query and forwards include_novels', async () => {
+    const queryDescription = searchMangaDefinition.function.parameters.properties.query.description;
+    const tagsDescription = searchMangaDefinition.function.parameters.properties.tags.description;
+    assert.match(queryDescription, /タイトル/);
+    assert.match(queryDescription, /genres\/tags/);
+    assert.match(tagsDescription, /雰囲気/);
+    assert.match(tagsDescription, /AniList/);
+    assert.match(tagsDescription, /英語/);
+    assert.equal(searchMangaDefinition.function.parameters.properties.include_novels.type, 'boolean');
+
+    const restoreConfig = useEndpoint();
+    let body: any;
+    const restoreFetch = stubFetch((_url, init) => {
+        body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ results: [sample], errors: [] }), { status: 200 });
+    });
+    try {
+        await searchMangaHandler({ query: 'Naruto' });
+        assert.deepEqual(body, { query: 'Naruto', limit: 5 });
+        await searchMangaHandler({ genres: ['Romance'], include_novels: true });
+        assert.deepEqual(body, { genres: ['Romance'], include_novels: true, limit: 5 });
+        await searchMangaHandler({ genres: ['Romance'], include_novels: 'yes' });
+        assert.deepEqual(body, { genres: ['Romance'], limit: 5 });
+    } finally {
+        restoreFetch();
+        restoreConfig();
+    }
 });

@@ -5,20 +5,20 @@ export const searchMangaDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'search_manga',
-        description: 'ユーザーの好み（ジャンル・雰囲気・テーマ）に合う漫画を検索し、タイトル・あらすじ・スコア・話数と、作品ページおよびPiccoma検索リンクを返します。漫画のおすすめを求められたときや「Xに似た漫画」を探すときに使います。query・genres・tagsのうち少なくとも1つを指定してください。',
+        description: 'ユーザーの好み（ジャンル・雰囲気・テーマ）に合う漫画を検索し、タイトル・あらすじ・スコア・話数と、作品ページおよびPiccoma検索リンクを返します。漫画のおすすめを求められたときや「Xに似た漫画」を探すときに使います。queryは作品名・キーワード（タイトル）検索専用です。恋愛もの・泣ける・学園ものなどの雰囲気・テーマ・好みはqueryではなくgenres/tagsに、AniListの語彙（英語）で入れてください。query・genres・tagsのうち少なくとも1つを指定してください。既定ではライトノベル（小説）を除外します。',
         parameters: {
             type: 'object',
             properties: {
-                query: { type: 'string', description: '自由文の検索語。作品名・テーマ・雰囲気・「〜に似た漫画」など。日本語可。' },
+                query: { type: 'string', description: '作品名・キーワードによるタイトル検索。日本語可。雰囲気・テーマ・好みの説明文はここに入れず、genres/tagsへ。' },
                 genres: {
                     type: 'array',
                     items: { type: 'string' },
-                    description: '含めたいジャンル。例: Romance, Drama, Comedy, Fantasy',
+                    description: '含めたいジャンル（AniListのジャンル名・英語）。例: Romance, Drama, Comedy, Fantasy',
                 },
                 tags: {
                     type: 'array',
                     items: { type: 'string' },
-                    description: '含めたいタグ。例: School, Tragedy, Time Skip',
+                    description: '含めたいタグ（AniListのタグ語彙・英語）。雰囲気・テーマ・好みはここへ。例: School, Tragedy, Time Skip, Female Protagonist',
                 },
                 exclude_genres: {
                     type: 'array',
@@ -29,6 +29,7 @@ export const searchMangaDefinition: OpenAITool = {
                 min_score: { type: 'number', description: '最低スコア（AniList基準 0〜100）。' },
                 sort: { type: 'string', enum: ['score', 'popularity', 'newest'], description: '並び順。score=評価、popularity=人気、newest=新着。' },
                 limit: { type: 'number', description: '返す件数。1〜10、既定は5。' },
+                include_novels: { type: 'boolean', description: 'ライトノベル（小説）も結果に含める。既定はfalse（漫画のみ）。' },
             },
         },
     },
@@ -44,6 +45,7 @@ interface MangaSearchResult {
     chapters?: number | null;
     volumes?: number | null;
     status?: string | null;
+    format?: string | null;
     year?: number | null;
     cover_image?: string | null;
     url?: string | null;
@@ -84,9 +86,11 @@ function formatResult(entry: MangaSearchResult, index: number): string[] {
     const volumes = numberValue(entry.volumes);
     const year = numberValue(entry.year);
     const status = oneLine(entry.status, 40);
+    const format = oneLine(entry.format, 40);
     const details = [
         score !== undefined ? `スコア: ${score}` : '',
         status ? `状態: ${status}` : '',
+        format ? `形式: ${format}` : '',
         chapters !== undefined ? `話数: ${chapters}` : '',
         volumes !== undefined ? `巻数: ${volumes}` : '',
         year !== undefined ? `発表年: ${year}` : '',
@@ -135,6 +139,7 @@ export const searchMangaHandler: ToolHandler = async (args) => {
         : undefined;
     const rawLimit = Number(args?.limit);
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 10) : 5;
+    const includeNovels = typeof args?.include_novels === 'boolean' ? args.include_novels : undefined;
 
     const endpointBase = config.pexAi.webSearchEndpoint || config.pexAi.endpoint;
     const endpoint = `${endpointBase.replace(/\/$/, '')}/manga/search`;
@@ -146,6 +151,7 @@ export const searchMangaHandler: ToolHandler = async (args) => {
         ...(status ? { status } : {}),
         ...(minScore !== undefined ? { min_score: minScore } : {}),
         ...(sort ? { sort } : {}),
+        ...(includeNovels !== undefined ? { include_novels: includeNovels } : {}),
         limit,
     };
 
