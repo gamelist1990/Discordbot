@@ -23,8 +23,8 @@ test('Short follow-ups receive every tool and two memory calls still reach the n
         internal.streamResponseApiPayload = async (_auth: unknown, payload: any, emit: any) => {
             assert.ok(++requests <= 3);
             const names = new Set(payload.tools.map((tool: any) => tool.name));
-            assert.equal(names.size, 20);
-            for (const name of ['manage_memory', 'manage_schedule', 'web_search', 'search_manga', 'fetch_url',
+            assert.equal(names.size, 21);
+            for (const name of ['manage_memory', 'manage_schedule', 'web_search', 'search_manga', 'search_anime', 'fetch_url',
                 'get_weather', 'get_time', 'search_channel_messages', 'search_server_episodes', 'output_file', 'get_server_status', 'calculate_bash', 'list_role_members']) assert.ok(names.has(name), name);
             assert.notEqual(payload.tool_choice, 'none');
             emit({type: 'thinking', text: sentence.repeat(3)});

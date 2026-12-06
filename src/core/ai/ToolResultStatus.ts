@@ -14,7 +14,7 @@ export function toolStepArguments(name: string, raw: string): string | undefined
     const keys = name === 'output_file' || name === 'draw_image' ? ['filename']
         : name === 'manage_memory' ? ['action', 'store', 'type']
         : name === 'manage_schedule' ? ['action', 'mode', 'channel_id']
-        : name === 'web_search' || name === 'search_channel_messages' || name === 'search_manga' ? ['query']
+        : name === 'web_search' || name === 'search_channel_messages' || name === 'search_manga' || name === 'search_anime' ? ['query']
         : name === 'fetch_url' ? ['url']
         : name === 'get_weather' ? ['prefecture']
         : name === 'count_phrase_in_channel' ? ['phrase'] : [];

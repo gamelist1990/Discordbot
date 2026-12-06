@@ -11,6 +11,7 @@ import { staffOutputFileDefinition, staffOutputFileHandler } from './fileOutput.
 import { searchChannelMessagesDefinition, searchChannelMessagesHandler, fetchDiscordMessageDefinition, fetchDiscordMessageHandler } from './channelSearch.js';
 import { searchServerEpisodesDefinition, searchServerEpisodesHandler } from './episodeSearch.js';
 import { searchMangaDefinition, searchMangaHandler } from './mangaSearch.js';
+import { searchAnimeDefinition, searchAnimeHandler } from './animeSearch.js';
 import { fetchPublicUrlDefinition, fetchPublicUrlHandler } from './fetchPublicUrl.js';
 import { bashCalculationDefinition, bashCalculationHandler } from './calculate.js';
 import { drawImageToolDefinition, drawImageToolHandler } from './drawing.js';
@@ -34,6 +35,7 @@ const COMPACT_DESCRIPTIONS: Record<string, string> = {
     fetch_url: '公開URLをNode fetchで取得しHTML本文をMarkdown化。Chrome不要。rawはソース、browserはJS描画が必要な場合だけの任意機能。ローカルIPは禁止。URLは正確に転記。',
     search_server_episodes: '出来事検索: サーバーで起きた出来事の長期記録をキーワード（部分一致）・主体・日付範囲で検索。過去の出来事の確認に使い、生の発言は発言検索で裏を取る。0件は「起きなかった」証拠ではない。',
     search_manga: '好みのジャンル・雰囲気・テーマに合う漫画を検索。タイトル・あらすじ・スコア・話数と作品ページ／Piccoma検索リンクを返す。queryは作品名・キーワード用。雰囲気・テーマ・好みはAniListの語彙（英語）でgenres/tagsへ。query・genres・tagsのうち最低1つを指定。既定でライトノベル除外（include_novelsで含める）。0件は条件を広げて1回だけ再検索する。',
+    search_anime: '好みのジャンル・雰囲気・テーマに合うアニメを検索。タイトル・あらすじ・スコア・話数・形式・季節・スタジオと作品ページ／公式配信リンクを返す。queryは作品名・キーワード用。雰囲気・テーマ・好みはAniListの語彙（英語）でgenres/tagsへ。query・genres・tagsのうち最低1つを指定。format/statusで絞り込み可。0件は条件を広げて1回だけ再検索する。',
 };
 
 /**
@@ -68,6 +70,7 @@ export function registerStaffAITools(
         [searchChannelMessagesDefinition, searchChannelMessagesHandler],
         [searchServerEpisodesDefinition, searchServerEpisodesHandler],
         [searchMangaDefinition, searchMangaHandler],
+        [searchAnimeDefinition, searchAnimeHandler],
         [fetchDiscordMessageDefinition, fetchDiscordMessageHandler],
         [fetchPublicUrlDefinition, fetchPublicUrlHandler],
         [staffOutputFileDefinition, staffOutputFileHandler],

@@ -10,6 +10,7 @@ export type StaffToolView = {
 const LABELS: Record<string, string> = {
     web_search: 'Web検索',
     search_manga: '漫画検索',
+    search_anime: 'アニメ検索',
     get_server_status: 'サーバー状況',
     get_weather: '天気',
     get_time: '時刻',
@@ -57,6 +58,12 @@ export function describeStaffTool(tool: StaffToolView): { name: string; value: s
                     .filter((term): term is string => typeof term === 'string' && term.trim().length > 0)
                     .map(term => safePreview(term));
                 return terms.length ? `「${terms.slice(0, 3).join(' / ')}」で漫画を検索` : '漫画を検索';
+            }
+            case 'search_anime': {
+                const terms = [args.query, ...(Array.isArray(args.genres) ? args.genres : []), ...(Array.isArray(args.tags) ? args.tags : []), args.format]
+                    .filter((term): term is string => typeof term === 'string' && term.trim().length > 0)
+                    .map(term => safePreview(term));
+                return terms.length ? `「${terms.slice(0, 3).join(' / ')}」でアニメを検索` : 'アニメを検索';
             }
             case 'search_channel_messages': return safePreview(args.query) ? `「${safePreview(args.query)}」を検索` : '発言を検索';
             case 'search_server_episodes': return safePreview(args.query) ? `「${safePreview(args.query)}」の出来事を検索` : '出来事を検索';

@@ -80,6 +80,9 @@ export function selectStaffToolNames(prompt: string, recentMessages: string[] = 
     if (/漫画|マンガ|manga|コミック|comic|少女漫画|少年漫画|青年漫画/i.test(text)) {
         chosen.add('search_manga');
     }
+    if (/アニメ|anime|アニメーション|劇場版|ova|テレビアニメ/i.test(text)) {
+        chosen.add('search_anime');
+    }
     // For research questions keep the actual Endpoint-backed web search available.
     // Casual greetings and chat have no tool schema overhead.
     if (/検索|調べ|探し|教え|説明|について|とは|仕組み|使い方|方法|なぜ|どうして|どこ|いつ|何|なに|誰|だれ|最新|ニュース|由来|意味|特徴|評判|おすすめ|比較|価格|発売|現在の|歌詞|楽曲|曲|アーティスト|ジャンル|music|lyrics|\b(?:what|who|when|where|why|how|explain)\b|^https?:\/\/|[?？]/i.test(text)) {
