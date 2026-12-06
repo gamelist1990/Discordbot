@@ -382,6 +382,8 @@ export interface GuildAntiCheatSettings {
     avatarLogChannelId: string | null;
     chatLogChannelId: string | null;
     aiLogChannelId: string | null;
+    /** dot常駐AIのライブステータス（1メッセージのダッシュボード）を置くチャンネル。 */
+    dotStatusChannelId: string | null;
     autoTimeout: {
         enabled: boolean;
         durationSeconds: number;
@@ -591,6 +593,7 @@ export const DEFAULT_ANTICHEAT_SETTINGS: GuildAntiCheatSettings = {
     avatarLogChannelId: null,
     chatLogChannelId: null,
     aiLogChannelId: null,
+    dotStatusChannelId: null,
     autoTimeout: {
         enabled: false,
         durationSeconds: 600

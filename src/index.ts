@@ -174,6 +174,16 @@ async function main() {
             Logger.warn('[DotAmbient] 初期化に失敗しました（Botは継続します）:', error);
         }
 
+        // dot ステータスダッシュボード（設定チャンネルに1メッセージを維持）
+        try {
+            const { dotStatusStats } = await import('./core/status/DotStatusStats.js');
+            await dotStatusStats.initialize();
+            const { startDotStatusDashboard } = await import('./core/status/DotStatusDashboard.js');
+            startDotStatusDashboard(botClient.client as any);
+        } catch (error) {
+            Logger.warn('[DotStatus] 初期化に失敗しました（Botは継続します）:', error);
+        }
+
         // 出来事の長期記憶の初期構築（メインギルドの過去履歴から抽出。通常運用はブロックしない）
         try {
             const episodeBackfill = await import('./core/ai/GuildEpisodeBackfill.js');
@@ -236,6 +246,13 @@ async function shutdown(): Promise<void> {
     Logger.info('\n🛑 終了処理を開始します...');
 
     if (stopStaffAIScheduler) await stopStaffAIScheduler();
+
+    try {
+        const { dotStatusDashboard } = await import('./core/status/DotStatusDashboard.js');
+        dotStatusDashboard.stop();
+        const { dotStatusStats } = await import('./core/status/DotStatusStats.js');
+        await dotStatusStats.flush();
+    } catch { /* 初期化前に終了した場合は何もしない */ }
 
     if (guild890315487962095637Integration) {
         await guild890315487962095637Integration.destroy();

@@ -5,15 +5,20 @@ import {
     ChatGPTClientOptions,
     ChatOptions,
     ResponseApiStreamDelta,
+    chatUsageOf,
 } from './ChatGPTClient.js';
 import { config } from '../../config.js';
-import { OpenAIChatCompletionMessage } from '../../types/openai.js';
+import { OpenAIChatCompletionMessage, OpenAIChatCompletionResponse } from '../../types/openai.js';
+import { dotStatusStats, promptTimingOf, type DotGenerationContext } from '../status/DotStatusStats.js';
 
 export const PEX_AI_ENDPOINT = config.pexAi.endpoint;
 export const PEX_AI_MODEL = config.pexAi.model;
 export const PEX_AI_FALLBACK_MODEL = config.pexAi.fallbackModel;
 
-export interface GenerateTextOptions extends Omit<ChatOptions, 'stream'> {}
+export interface GenerateTextOptions extends Omit<ChatOptions, 'stream'> {
+    /** 指定時だけ dot ステータス統計へ生成開始/完了を報告する。 */
+    statusContext?: DotGenerationContext;
+}
 
 export class OpenAIChatManager extends ChatGPTClient {
     constructor(options: ChatGPTClientOptions = {}) {
@@ -30,9 +35,26 @@ export class OpenAIChatManager extends ChatGPTClient {
         messages: OpenAIChatCompletionMessage[],
         options?: GenerateTextOptions
     ): Promise<string> {
-        const response = await this.sendMessage(messages, this.withPexModelFallback(options));
-        const content = response.choices[0]?.message?.content;
-        return typeof content === 'string' ? content : '';
+        const handle = this.statusHandleFor(options);
+        let response: OpenAIChatCompletionResponse | null = null;
+        let completed = false;
+        try {
+            response = await this.sendMessage(messages, this.withPexModelFallback(options));
+            const content = response.choices[0]?.message?.content;
+            completed = true;
+            return typeof content === 'string' ? content : '';
+        } finally {
+            if (handle) {
+                const usage = completed && response ? chatUsageOf(response) : undefined;
+                try {
+                    handle.finish({
+                        ...usage,
+                        prefillTokensPerSecond: promptTimingOf(response?.timings)?.tokensPerSecond,
+                        model: typeof response?.model === 'string' ? response.model : options?.statusContext?.model ?? null,
+                    }, Date.now(), completed);
+                } catch { /* ステータス計測で生成結果を壊さない */ }
+            }
+        }
     }
 
     /** SSE のチャンク形式を隠し、追加テキストだけをコールバックへ渡す簡易 API。 */
@@ -55,7 +77,64 @@ export class OpenAIChatManager extends ChatGPTClient {
         onDelta: (delta: ResponseApiStreamDelta) => void,
         options?: GenerateTextOptions
     ): Promise<void> {
-        await this.streamResponse(messages, onDelta, this.withPexModelFallback(options));
+        const handle = this.statusHandleFor(options);
+        let completed = false;
+        let inputTokens: number | undefined;
+        let outputTokens: number | undefined;
+        let generatedSeconds: number | undefined;
+        let predictedPerSecond: number | undefined;
+        const baseOptions = this.withPexModelFallback(options);
+        const streamOptions: GenerateTextOptions = handle ? {
+            ...baseOptions,
+            onPrefillProgress: (info) => {
+                try { handle.notePrefill(info); } catch { /* 計測失敗は生成へ影響させない */ }
+                baseOptions.onPrefillProgress?.(info);
+            },
+        } : baseOptions;
+        try {
+            await this.streamResponse(messages, (delta) => {
+                if (delta.type === 'usage') {
+                    inputTokens = delta.inputTokens ?? inputTokens;
+                    outputTokens = delta.outputTokens ?? outputTokens;
+                    generatedSeconds = delta.generatedSeconds ?? generatedSeconds;
+                    predictedPerSecond = delta.predictedPerSecond ?? predictedPerSecond;
+                } else if (delta.text) {
+                    try { handle?.noteStreamChunk(); } catch { /* 同上 */ }
+                }
+                onDelta(delta);
+            }, streamOptions);
+            completed = true;
+        } finally {
+            if (handle) {
+                try {
+                    handle.finish({
+                        inputTokens,
+                        outputTokens,
+                        generatedSeconds,
+                        decodeTokensPerSecond: predictedPerSecond,
+                        model: options?.statusContext?.model ?? config.pexAi.model,
+                    }, Date.now(), completed);
+                } catch { /* 同上 */ }
+            }
+        }
+    }
+
+    /** dot ステータスへ報告する生成かどうか。明示指定がなければスタッフAIの目的だけ拾う。 */
+    private statusHandleFor(options?: GenerateTextOptions) {
+        try {
+            if (options?.statusContext) {
+                return dotStatusStats.beginGeneration(options.statusContext);
+            }
+            const purpose = options?.usageContext?.purpose;
+            if (purpose !== 'staff-ai' && purpose !== 'staff-ai-scheduled') return null;
+            return dotStatusStats.beginGeneration({
+                kind: 'staff',
+                guildId: options?.usageContext?.guildId ?? null,
+                model: config.pexAi.model,
+            });
+        } catch {
+            return null;
+        }
     }
 
     private withPexModelFallback(options?: GenerateTextOptions): GenerateTextOptions {

@@ -118,6 +118,21 @@ export class AntiCheatController {
                     res.status(400).json({ error: 'AI判定ログには、Botが閲覧・送信・埋め込み・ファイル添付できるテキストチャンネルを指定してください。' }); return;
                 }
             }
+            if (updates.dotStatusChannelId !== undefined && updates.dotStatusChannelId !== null) {
+                if (typeof updates.dotStatusChannelId !== 'string' || !/^[1-9]\d{0,19}$/.test(updates.dotStatusChannelId)) {
+                    res.status(400).json({ error: 'dotステータスチャンネルIDが不正です。' }); return;
+                }
+                const guild = await this.botClient.client.guilds.fetch(guildId);
+                const channel = await guild.channels.fetch(updates.dotStatusChannelId).catch(() => null);
+                const me = guild.members.me || await guild.members.fetchMe();
+                const permissions = channel?.permissionsFor(me);
+                if (!channel?.isTextBased() || !('send' in channel) || !permissions?.has([
+                    PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages,
+                    PermissionFlagsBits.EmbedLinks,
+                ])) {
+                    res.status(400).json({ error: 'dotステータスには、Botが閲覧・送信・埋め込みできるテキストチャンネルを指定してください。' }); return;
+                }
+            }
             const contentConfig = updates.detectors?.contentSafety?.config;
             if (contentConfig) {
                 for (const key of ['customRulesChannelId', 'customRulesMessageId']) {

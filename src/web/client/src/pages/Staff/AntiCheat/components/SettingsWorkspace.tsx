@@ -806,22 +806,33 @@ const channelFields = [
     key: "logChannelId",
     title: "検知ログ",
     description: "検知した内容と処置をスタッフに通知します。",
+    emptyLabel: "通知しない",
   },
   {
     key: "aiLogChannelId",
     title: "AI判定ログ",
     description:
       "検知なしも含めた判定理由・スコア・処理状況を記録します。スタッフ専用チャンネルを選んでください。",
+    emptyLabel: "通知しない",
+  },
+  {
+    key: "dotStatusChannelId",
+    title: "dotステータス",
+    description:
+      "常駐dot（Ciel）の生成状況・速度・累計を1つのダッシュボードで表示します。生成中は約2秒ごとに更新します。",
+    emptyLabel: "表示しない",
   },
   {
     key: "avatarLogChannelId",
     title: "アバターログ",
     description: "アバターの変更・検査に関するログの送信先です。",
+    emptyLabel: "通知しない",
   },
   {
     key: "chatLogChannelId",
     title: "チャットログ",
     description: "チャットログの送信先です。",
+    emptyLabel: "通知しない",
   },
 ] as const;
 type Channel = { id: string; name: string; type: string };
@@ -906,7 +917,7 @@ function NotificationSettings(p: AntiCheatViewProps) {
                     }));
                 }}
               >
-                <option value="">通知しない</option>
+                <option value="">{field.emptyLabel}</option>
                 {p.draft[field.key] &&
                   !channels.some(
                     (channel) => channel.id === p.draft[field.key],

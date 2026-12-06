@@ -1270,7 +1270,7 @@ function ownPreviousReplies(state: ChannelState): string[] {
     return state.recentMessages.filter(entry => state.dotPostIds.has(entry.id)).map(entry => entry.content);
 }
 
-async function generateAmbientReply(guildId: string, context: string, situation: string, memoryBlock = '', webRequest = '', replyFocus = '', topicMessages: readonly DotTopicLine[] = [], directRequest = false): Promise<string> {
+async function generateAmbientReply(guildId: string, context: string, situation: string, memoryBlock = '', webRequest = '', replyFocus = '', topicMessages: readonly DotTopicLine[] = [], directRequest = false, statusTarget?: { guildName?: string | null; channelId?: string | null; channelName?: string | null }): Promise<string> {
     const personality = await ensureGuildAIPersona(guildId, false);
     const personalityPrompt = buildGuildAIPersonalityPrompt(personality);
     const personaBlock = personality.persona
@@ -1317,7 +1317,11 @@ async function generateAmbientReply(guildId: string, context: string, situation:
         { role: 'system', content: AMBIENT_SYSTEM_RULES },
         { role: 'user', content: sanitizeAiText(`直近の会話:\n${context}\n\n${situation}${personaBlock || personalityPrompt ? `\n\n${[personaBlock, personalityPrompt].filter(Boolean).join('\n')}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}` + webContext + (replyFocus ? '\n\n' + replyFocus : '')) },
     ], { model: config.pexAi.model, strictModel: true, maxTokens: DOT_AMBIENT.generationMaxTokens, priority: 'background', reasoningEffort: 'medium',
-        usageContext: { guildId, purpose: 'dot-generate' } });
+        usageContext: { guildId, purpose: 'dot-generate' },
+        // 常駐dotの生成だけをステータスへ報告する（判定・学習は含めない）。
+        statusContext: { kind: 'dot', guildId, model: config.pexAi.model,
+            guildName: statusTarget?.guildName ?? null, channelId: statusTarget?.channelId ?? null,
+            channelName: statusTarget?.channelName ?? null } });
     return text.trim();
 }
 
@@ -1482,6 +1486,8 @@ async function respondToAddressed(message: Message, state: ChannelState, via: 'd
             situation + '\n\n' + banterGuidance +
                 (mathHint ? '\n\n' + mathHint : '') + correction,
             memoryBlock, ambientMessageText(message), focus, topicMessages, true,
+            { guildName: message.guild?.name ?? null, channelId: message.channelId,
+                channelName: (message.channel as { name?: string }).name ?? null },
         );
         let rawReply = await tryGenerateOnce(
             () => makeReply(),
@@ -1923,7 +1929,9 @@ async function judgeAndParticipate(client: Client, channelId: string, state: Cha
             state.guildId, generationContext,
             groundedSituation + '\n\n' + banterGuidance +
                 (mathHint ? '\n\n' + mathHint : '') + correction,
-            generationMemory, source, focus, topicMessages,
+            generationMemory, source, focus, topicMessages, false,
+            { guildName: client.guilds.cache.get(state.guildId)?.name ?? null,
+                channelId: channel.id, channelName: channel.name ?? null },
         );
         let rawReply = await makeReply();
         if (unsupportedDotPiClaim(rawReply, mathHint)) {

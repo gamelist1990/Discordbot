@@ -19,6 +19,7 @@ export interface AntiCheatSettings {
     avatarLogChannelId: string | null;
     chatLogChannelId: string | null;
     aiLogChannelId: string | null;
+    dotStatusChannelId: string | null;
     autoTimeout: {
         enabled: boolean;
         durationSeconds: number;
