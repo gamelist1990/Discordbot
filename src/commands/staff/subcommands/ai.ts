@@ -17,7 +17,7 @@ import { completedStaffAIReply } from './StaffAIProgressPanel.js';
 import { toolResultSummary } from '../../../core/ai/ToolResultSummary.js';
 import { parseStaffReplyTarget, buildStaffVisualReplyContext, resolveStaffReplyChain, discordMessageAuthor, describeDiscordAttachments } from './StaffAIReplyContext.js';
 import { webSearchHandler } from '../../../core/ChatAIChannel/tools/webSearchBing.js';
-import { musicResearchQuery } from './StaffAIResearch.js';
+import { mediaSearchToolIntent, musicResearchQuery } from './StaffAIResearch.js';
 import { STAFF_AI_SYSTEM_PROMPT, STAFF_AI_DOT_SYSTEM_PROMPT, STAFF_AI_PROMPT_BUDGET } from './StaffAIStyle.js';
 import { parseStaffAISettings, getStaffAIDotMode, setStaffAIDotMode } from './StaffAIDotMode.js';
 import {
@@ -597,6 +597,12 @@ ${reason}` });
         const requestDeadline = AbortSignal.timeout(forceDrawingTool ? 150_000 : 105_000);
         const directWebSearch = !forceDrawingTool && !forceChannelSearchTool && !forceTextFileTools
             ? dotWebResearchQuery(userContentText) : null;
+        // A medium-specific structured search beats generic web search when
+        // the user clearly asks for manga/anime titles, unless they named
+        // the web itself as the source.
+        const mediaSearchTool = !forceDrawingTool && !forceChannelSearchTool && !forceTextFileTools
+            && !/(?:web|ウェブ|ネット|インターネット|google|グーグル)/i.test(userContentText)
+            ? mediaSearchToolIntent(userContentText) : null;
 
         function queuePreview(milestone = false, progress = false): void {
             if (interactionExpired || previewClosed) return;
@@ -666,7 +672,8 @@ ${reason}` });
             ...(forceTextFileTools ? { forceToolSequence: ['output_file'] }
                 : forceChannelSearchTool ? { forceToolSequence: ['search_channel_messages'] }
                     : forceDrawingTool ? { forceToolSequence: ['draw_image'] }
-                        : directWebSearch ? { forceToolSequence: ['web_search'], allowedToolNames: ['web_search','fetch_url'] } : {}),
+                        : mediaSearchTool ? { forceToolSequence: [mediaSearchTool] }
+                            : directWebSearch ? { forceToolSequence: ['web_search'], allowedToolNames: ['web_search','fetch_url'] } : {}),
             ...(forceDrawingTool ? {completeAfterTools: (results: Array<{name: string; output: string}>) => {
                 const reply = completeStaffDrawingTool(results);
                 // An actual Discord attachment is the only success. If the second
