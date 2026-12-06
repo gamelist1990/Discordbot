@@ -31,6 +31,12 @@ export function toolResultSummary(name: string, args: unknown, result: unknown):
             typeof item?.title === 'string' ? item.title : '').filter(Boolean) : hits.slice(0, 2).map(hit => hit[1]);
         return number !== undefined ? `検索結果 ${number}件${titles.length ? '：' + titles.join(' / ').slice(0, 100) : ''}` : '検索結果を取得しました';
     }
+    if (name === 'search_manga') {
+        if (/^MANGA_SEARCH_EMPTY:/.test(text)) return '漫画 0件';
+        const total = text.match(/^漫画の検索結果 (\d+)件/m)?.[1];
+        const titles = [...text.matchAll(/^\d+\. (.+)$/gm)].slice(0, 2).map(match => match[1].trim());
+        return total !== undefined ? `漫画 ${total}件${titles.length ? '：' + titles.join(' / ').slice(0, 100) : ''}` : '漫画を検索しました';
+    }
     if (name === 'fetch_url') {
         const body = text.includes('\n\n') ? text.slice(text.indexOf('\n\n') + 2) : text;
         return `ページ本文 ${body.trim().length}文字を取得`;

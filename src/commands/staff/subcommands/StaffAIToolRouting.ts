@@ -77,6 +77,9 @@ export function selectStaffToolNames(prompt: string, recentMessages: string[] = 
     if (/(?:ファイル|HTML|Markdown|CSV|JSON|コード|README).{0,20}(?:作成|作って|生成|出力|添付|書いて|保存)|(?:作成|作って|生成|出力|添付).{0,20}(?:ファイル|HTML|Markdown|CSV|JSON|コード|README)/i.test(text)) {
         chosen.add('output_file');
     }
+    if (/漫画|マンガ|manga|コミック|comic|少女漫画|少年漫画|青年漫画/i.test(text)) {
+        chosen.add('search_manga');
+    }
     // For research questions keep the actual Endpoint-backed web search available.
     // Casual greetings and chat have no tool schema overhead.
     if (/検索|調べ|探し|教え|説明|について|とは|仕組み|使い方|方法|なぜ|どうして|どこ|いつ|何|なに|誰|だれ|最新|ニュース|由来|意味|特徴|評判|おすすめ|比較|価格|発売|現在の|歌詞|楽曲|曲|アーティスト|ジャンル|music|lyrics|\b(?:what|who|when|where|why|how|explain)\b|^https?:\/\/|[?？]/i.test(text)) {
