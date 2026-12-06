@@ -15,6 +15,9 @@ import { searchAnimeDefinition, searchAnimeHandler } from './animeSearch.js';
 import { fetchPublicUrlDefinition, fetchPublicUrlHandler } from './fetchPublicUrl.js';
 import { bashCalculationDefinition, bashCalculationHandler } from './calculate.js';
 import { sandboxExecDefinition, sandboxExecHandler } from './sandbox_exec.js';
+import { delegateTaskDefinition, delegateTaskHandler } from './delegate_task.js';
+import { agentMdDefinition, agentMdHandler } from './agent_md.js';
+import { loadSkillDefinition, loadSkillHandler } from './load_skill.js';
 import { drawImageToolDefinition, drawImageToolHandler } from './drawing.js';
 import { roleMembersToolDefinition, roleMembersToolHandler } from './roleMembers.js';
 import {
@@ -32,6 +35,9 @@ const COMPACT_DESCRIPTIONS: Record<string, string> = {
     manage_schedule: '本人の一回限りの予約をcreate/list/cancel。reminderは通知、taskは指定時刻に公開情報の調査・計算・文章生成を実行し本人にメンション。先に調査せず自己完結したtaskを保存。channel_idで別チャンネル可。日時は現在時計と日本時間を基準に、曖昧・過去は確認。保存成功後だけ完了と伝える。',
     calculate_bash: '計算専用Bash。小数・巨大整数はbc -lでscaleを指定（角度はラジアン）。許可形式はechoによる整数演算、printfからbc -lへのパイプ、引用付きbcヒアドキュメント。任意コマンド・ファイル・ネット・Python不可。5秒・128MiBまで。',
     sandbox_exec: 'サーバー専用サンドボックスでシェル実行。cwdは使い捨て（空）、$GUILD_HOME（cwdから../../home）だけサーバーごとに永続。network既定none（カーネル遮断）、proxyは許可ドメインのみの協調プロキシ。既定30秒・最大120秒、出力各64KiB。runnerがplainなら隔離なしの制限実行なので、本物の隔離が必要な処理は成功と断定しない。',
+    delegate_task: '自己完結したサブタスクを一階層のサブエージェントへ委任し、要約だけを受け取る。profileはresearch（既定）またはsandbox。独立したサブタスクは1回の応答で並列に呼び出してよい。依頼は目的・対象・完了条件を自己完結で書く。サブエージェントはさらに委任できない。',
+    agent_md: 'サーバー運用メモ Agent.md をreadで取得、append_noteで日付付き追記。初回追記はテンプレート作成。全体16000文字上限で、超過時は古いノートから削除。管理者は直接編集も可能。',
+    load_skill: 'スキルカタログの名前を指定してSKILL.md本文を取得。手順・語彙・出力形式のガイドとして使う。不明な名前は利用可能一覧を返す。',
     draw_image: 'SVGで画像生成。ユーザーが写真を添付してサムネイル・デコレーション・編集を頼んだ場合は、元画像を残したまま透明SVGを重ねて編集できる。投稿後に視覚レビューと最大3回の改善。',
     list_role_members: 'Discordの指定ロールの所属メンバーを名前・ID・アイコンURL付きで取得。ロール名・<@&ID>・ロールIDに対応。メンバーIDが不明でも検索でき、next_afterによる続き取得に対応。',
     fetch_url: '公開URLをNode fetchで取得しHTML本文をMarkdown化。Chrome不要。rawはソース、browserはJS描画が必要な場合だけの任意機能。ローカルIPは禁止。URLは正確に転記。',
@@ -78,6 +84,9 @@ export function registerStaffAITools(
         [staffOutputFileDefinition, staffOutputFileHandler],
         [bashCalculationDefinition, bashCalculationHandler],
         [sandboxExecDefinition, sandboxExecHandler],
+        [delegateTaskDefinition, delegateTaskHandler],
+        [agentMdDefinition, agentMdHandler],
+        [loadSkillDefinition, loadSkillHandler],
         [drawImageToolDefinition, drawImageToolHandler],
         ...moderationTools,
     ];

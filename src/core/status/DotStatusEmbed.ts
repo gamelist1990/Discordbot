@@ -86,7 +86,8 @@ export function buildDotStatusEmbed(snapshot: DotStatusSnapshot, options: DotSta
         }
         fields.push({
             name: '種類',
-            value: active.kind === 'dot' ? '常駐dot（Ciel）' : 'スタッフAIタスク',
+            value: active.kind === 'dot' ? '常駐dot（Ciel）'
+                : active.kind === 'subagent' ? 'サブエージェント' : 'スタッフAIタスク',
             inline: true,
         });
         fields.push({ name: '経過', value: seconds(active.elapsedMs), inline: true });

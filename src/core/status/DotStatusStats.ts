@@ -12,7 +12,7 @@ import { Logger } from '../../utils/Logger.js';
  * - 累計（生成回数・トークン数）は Database ラッパーへ永続化する。
  */
 
-export type DotGenerationKind = 'dot' | 'staff';
+export type DotGenerationKind = 'dot' | 'staff' | 'subagent';
 
 export interface DotGenerationContext {
     kind: DotGenerationKind;

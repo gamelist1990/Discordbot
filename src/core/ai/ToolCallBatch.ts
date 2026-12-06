@@ -3,7 +3,7 @@ const READ_TOOLS = new Set([
     'web_search', 'search_manga', 'search_anime', 'fetch_url', 'get_weather', 'get_time', 'get_server_status',
     'get_user_details', 'get_anticheat_user_profile', 'count_phrase_in_channel',
     'collect_channel_history', 'fetch_message_link_context', 'search_channel_messages',
-    'fetch_discord_message', 'calculate_bash',
+    'fetch_discord_message', 'calculate_bash', 'delegate_task', 'load_skill',
 ]);
 
 export function isReadOnlyTool(name: string, argumentsJson: string): boolean {

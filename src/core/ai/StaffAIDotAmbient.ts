@@ -6,6 +6,8 @@ import { DotInteractionOptOutStore, parseDotInteractionPreference } from './DotI
 import { PermissionFlagsBits, type Client, type Message } from 'discord.js';
 import { OpenAIChatManager } from './OpenAIChatManager.js';
 import { dotWebResearchQuery, registerDotWebSearchTool, runDotWebSearch } from './DotWebResearch.js';
+import { registerDotDelegateTaskTool, dotDelegateScope } from '../../commands/staff/subcommands/ai-tools/delegate_task.js';
+import { buildGuildAgentContextSections } from '../agents/AgentContext.js';
 import { dotSearchHasUsableResults, dotTopicSearchSupportsReferent, planDotTopicPresearch, type DotTopicLine } from './DotTopicPresearch.js';
 import type { OpenAIChatCompletionMessage } from '../../types/openai.js';
 import { config } from '../../config.js';
@@ -637,6 +639,8 @@ const chatManager = new OpenAIChatManager();
 // Only reply generation has web search; judging and learning remain tool-free.
 const dotReplyManager = new OpenAIChatManager();
 registerDotWebSearchTool(dotReplyManager);
+// Ambient dot can delegate research subtasks; sandbox stays Staff-AI-only.
+registerDotDelegateTaskTool(dotReplyManager);
 
 /**
  * Direct @mentions and replies are explicit requests; the 45s ambient
@@ -1313,15 +1317,18 @@ async function generateAmbientReply(guildId: string, context: string, situation:
         : '';
     // dsh原則: システムは固定ルールのみ（全ギルド共通でバイト同一）。ペルソナや学習サマリ等の
     // 可変情報は user 側の末尾に置き、先頭の接頭辞を安定させる。過去の記憶ブロックも末尾に置く。
-    const text = await dotReplyManager.generateText([
+    // Agent.md / skills are per-guild context (not fixed system rules), so they also go last.
+    const agentContext = await buildGuildAgentContextSections({ guildId });
+    const text = await dotDelegateScope.run({ guildId, ...(statusTarget?.channelId ? { channelId: statusTarget.channelId } : {}) },
+        () => dotReplyManager.generateText([
         { role: 'system', content: AMBIENT_SYSTEM_RULES },
-        { role: 'user', content: sanitizeAiText(`直近の会話:\n${context}\n\n${situation}${personaBlock || personalityPrompt ? `\n\n${[personaBlock, personalityPrompt].filter(Boolean).join('\n')}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}` + webContext + (replyFocus ? '\n\n' + replyFocus : '')) },
+        { role: 'user', content: sanitizeAiText(`直近の会話:\n${context}\n\n${situation}${personaBlock || personalityPrompt ? `\n\n${[personaBlock, personalityPrompt].filter(Boolean).join('\n')}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}` + webContext + (replyFocus ? '\n\n' + replyFocus : '') + (agentContext ? '\n\n' + agentContext : '')) },
     ], { model: config.pexAi.model, strictModel: true, maxTokens: DOT_AMBIENT.generationMaxTokens, priority: 'background', reasoningEffort: 'medium',
         usageContext: { guildId, purpose: 'dot-generate' },
         // 常駐dotの生成だけをステータスへ報告する（判定・学習は含めない）。
         statusContext: { kind: 'dot', guildId, model: config.pexAi.model,
             guildName: statusTarget?.guildName ?? null, channelId: statusTarget?.channelId ?? null,
-            channelName: statusTarget?.channelName ?? null } });
+            channelName: statusTarget?.channelName ?? null } }));
     return text.trim();
 }
 

@@ -56,6 +56,23 @@ test('missing measurements stay null and are omitted from averages', async () =>
     });
 });
 
+test('subagent generations enter rolling averages but not dot totals', async () => {
+    await withMockDatabase(async () => {
+        const tracker = new DotStatusTracker();
+        await tracker.initialize();
+        tracker.beginGeneration({ kind: 'dot' }, 0)
+            .finish({ outputTokens: 10, generatedSeconds: 1, prefillTokensPerSecond: 10 }, 500);
+        tracker.beginGeneration({ kind: 'subagent' }, 1_000)
+            .finish({ outputTokens: 20, generatedSeconds: 2, prefillTokensPerSecond: 20 }, 1_500);
+        const snapshot = tracker.snapshot(2_000);
+        assert.equal(snapshot.recent.sampleCount, 2, 'subagent sample is in the rolling window');
+        assert.equal(snapshot.recent.prefillTokensPerSecond, 15);
+        assert.equal(snapshot.totals.generations, 1, 'only dot increments dot totals');
+        assert.equal(snapshot.totals.completionTokens, 10);
+        assert.equal(snapshot.totals.usageSamples, 1);
+    });
+});
+
 test('observed prefill progress produces a measured rate (not an estimate)', async () => {
     await withMockDatabase(async () => {
         const tracker = new DotStatusTracker();

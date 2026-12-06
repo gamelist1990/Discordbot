@@ -165,6 +165,16 @@ async function main() {
             Logger.warn('[Sandbox] egress proxy を起動できませんでした（Botは継続します）:', error);
         }
 
+        // Skills registry: seed the example skill only when the data dir has none.
+        try {
+            const { seedExampleSkillIfEmpty } = await import('./core/agents/SkillsRegistry.js');
+            if (await seedExampleSkillIfEmpty()) {
+                Logger.info('🧠 スキル例（manga-recommendation）を Database/skills へシードしました');
+            }
+        } catch (error) {
+            Logger.warn('[Skills] スキルのシードに失敗しました（Botは継続します）:', error);
+        }
+
         // Guild 専用連携を起動
         const integrationModule = await import('./integrations/guild890315487962095637/index.js');
         guild890315487962095637Integration = integrationModule.guild890315487962095637Integration;
