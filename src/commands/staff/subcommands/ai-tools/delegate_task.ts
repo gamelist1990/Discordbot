@@ -110,21 +110,30 @@ export const delegateTaskHandler = createDelegateTaskHandler();
 /**
  * Ambient dot has no interaction object, so its guild is carried through
  * AsyncLocalStorage instead of a shared mutable field (concurrent guilds).
+ * The same ALS guild is handed to the subagent's tool context, which is what
+ * sandbox_exec resolves the per-guild sandbox from.
  */
 export const dotDelegateScope = new AsyncLocalStorage<{ guildId: string; channelId?: string }>();
 
-/** Dot only gets the research profile; sandbox requires the Staff AI guild context. */
-export function registerDotDelegateTaskTool(manager: Pick<OpenAIChatManager, 'registerTool'>): void {
+/**
+ * Dot may delegate with either profile (research or sandbox); research stays
+ * the default when the model omits it. Validation and the sandbox guild
+ * requirement are shared with the Staff AI handler.
+ */
+export function registerDotDelegateTaskTool(
+    manager: Pick<OpenAIChatManager, 'registerTool'>,
+    handler: ToolHandler = delegateTaskHandler,
+): void {
     manager.registerTool(delegateTaskDefinition, async (args) => {
         const scope = dotDelegateScope.getStore();
         if (!scope?.guildId) {
             return { error: 'DELEGATE_ERROR: この文脈ではサーバー情報がなく委任できません。' };
         }
         const input = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
-        if (input.profile === 'sandbox') {
-            return { error: 'DELEGATE_ERROR: 常駐dotでは research プロファイルのみ利用できます。' };
-        }
-        return delegateTaskHandler({ ...input, profile: 'research' }, {
+        return handler({
+            ...input,
+            profile: input.profile === undefined ? 'research' : input.profile,
+        }, {
             guildId: scope.guildId,
             channelId: scope.channelId,
             guild: { id: scope.guildId },

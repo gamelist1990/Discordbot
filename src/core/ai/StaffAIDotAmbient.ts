@@ -639,7 +639,8 @@ const chatManager = new OpenAIChatManager();
 // Only reply generation has web search; judging and learning remain tool-free.
 const dotReplyManager = new OpenAIChatManager();
 registerDotWebSearchTool(dotReplyManager);
-// Ambient dot can delegate research subtasks; sandbox stays Staff-AI-only.
+// Ambient dot can delegate research and sandbox subtasks; the ALS guild
+// scope supplies the guild id the sandbox profile resolves.
 registerDotDelegateTaskTool(dotReplyManager);
 
 /**

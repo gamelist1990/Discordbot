@@ -58,17 +58,41 @@ test('delegate_task is parallel-safe; agent_md stays an ordered barrier', () => 
     assert.equal(isReadOnlyTool('load_skill', '{"name":"x"}'), true);
 });
 
-test('dot registration is research-only and needs the ALS guild scope', async () => {
+test('dot registration allows both profiles and needs the ALS guild scope', async () => {
     const handlers = new Map<string, (args: any) => Promise<unknown>>();
+    const spawned: SpawnSubagentOptions[] = [];
+    const delegateHandler = createDelegateTaskHandler(async (options) => {
+        spawned.push(options);
+        return { summary: 'dot サブエージェントの要約', toolCallCount: 1 };
+    });
     registerDotDelegateTaskTool({
         registerTool: (definition: any, handler: any) => handlers.set(definition.function.name, handler),
-    } as any);
+    } as any, delegateHandler);
     const handler = handlers.get('delegate_task');
     assert.ok(handler);
 
     const withoutScope = await handler!({ task: 'x' }) as { error?: string };
     assert.match(String(withoutScope.error), /サーバー情報/);
+    assert.equal(spawned.length, 0);
 
-    const sandbox = await dotDelegateScope.run({ guildId: 'g1' }, () => handler!({ task: 'x', profile: 'sandbox' }));
-    assert.match(String((sandbox as { error?: string }).error), /research プロファイルのみ/);
+    // sandbox is allowed for dot and the ALS guild context reaches the subagent
+    const sandbox = await dotDelegateScope.run({ guildId: 'g1', channelId: 'c1' },
+        () => handler!({ task: 'sandbox で確認', profile: 'sandbox' }));
+    assert.equal(sandbox, 'dot サブエージェントの要約');
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].profile, 'sandbox');
+    assert.equal(spawned[0].guildId, 'g1');
+    assert.equal(spawned[0].channelId, 'c1');
+    assert.deepEqual(spawned[0].toolContext, { guildId: 'g1', channelId: 'c1', guild: { id: 'g1' } });
+
+    // default stays research
+    await dotDelegateScope.run({ guildId: 'g1' }, () => handler!({ task: '調べる' }));
+    assert.equal(spawned.length, 2);
+    assert.equal(spawned[1].profile, 'research');
+
+    // invalid profile still errors
+    const invalid = await dotDelegateScope.run({ guildId: 'g1' },
+        () => handler!({ task: 'x', profile: 'other' }));
+    assert.match(String((invalid as { error?: string }).error), /profile/);
+    assert.equal(spawned.length, 2);
 });
