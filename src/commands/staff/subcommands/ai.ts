@@ -42,6 +42,7 @@ import {
     stripDiscordStreamMetadata,
 } from '../../../core/ai/AIConversationHistory.js';
 import { acquireStaffAIRequest } from './StaffAIRequestQueue.js';
+import { buildGuildAgentContextSections } from '../../../core/agents/AgentContext.js';
 
 // レート制限の設定
 const userRateLimits = new Map<string, { lastUsed: number, count: number }>();
@@ -504,6 +505,15 @@ ${reason}` });
             role: 'system',
             content: STAFF_FILE_OUTPUT_FLOW,
         });
+
+        // Per-guild Agent.md and the skills catalog are variable context: keep them
+        // just before the current user turn so the fixed prefix stays cacheable.
+        try {
+            const agentContext = await buildGuildAgentContextSections({ guildId: interaction.guildId });
+            if (agentContext) insertBeforeCurrentUser({ role: 'system', content: agentContext });
+        } catch (error) {
+            console.warn('[StaffAI] Could not load Agent.md/skills context:', error);
+        }
 
         // Persistent memory is retrieved only for the requesting user in this guild.
         const savedMemory = await staffMemoryContext(interaction.guildId || 'global', userId, userContentText, true);
