@@ -2,7 +2,7 @@ import { describeStaffTool } from './StaffAIToolFormatting.js';
 import { escapeMarkdown } from 'discord.js';
 import { renderStaffAnsiStatus } from './StaffAIAnsiStatus.js';
 import type { OpenAIChatCompletionChunk } from '../../../types/openai.js';
-import type { ToolExecutionStep, ToolCallStreamDelta, ResponseApiStreamDelta } from '../../../core/ai/ChatGPTClient.js';
+import type { ToolExecutionStep, ToolCallStreamDelta, ResponseApiStreamDelta, PrefillTiming } from '../../../core/ai/ChatGPTClient.js';
 import type { APIEmbed } from 'discord.js';
 import { stripDiscordStreamMetadata } from '../../../core/ai/AIConversationHistory.js';
 import { ToolProtocolTextFilter } from '../../../core/ai/ToolProtocolTextFilter.js';
@@ -38,7 +38,7 @@ const THINKING_PREVIEW_LIMIT = 200;
  * path ever shows inferred/estimated progress.
  */
 export function formatPrefillProgress(_promptTokens: number, elapsedMs: number,
-    progress?: { done: number; total: number } | null): string | null {
+    progress?: { done: number; total: number; layer?: { index: number; count: number } } | null): string | null {
     if (!Number.isFinite(elapsedMs)) return null;
     const seconds = Math.floor(elapsedMs / 1000);
     if (progress && progress.total > 0 && Number.isFinite(progress.done)) {
@@ -46,11 +46,23 @@ export function formatPrefillProgress(_promptTokens: number, elapsedMs: number,
         const pct = Math.floor((done / progress.total) * 100);
         const filled = Math.floor(pct / 10);
         const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
-        return `⏳ Prefill 中 ${bar} ${pct}%（${done.toLocaleString('en-US')} / ${progress.total.toLocaleString('en-US')} tok・${seconds}秒経過）`;
+        const layer = progress.layer && done < progress.total ? `・層 ${progress.layer.index}/${progress.layer.count} 処理中` : '';
+        return `⏳ Prefill 中 ${bar} ${pct}%（${done.toLocaleString('en-US')} / ${progress.total.toLocaleString('en-US')} tok・${seconds}秒経過${layer}）`;
     }
     if (elapsedMs < 700) return null;
     return `⏳ AIからの初回出力を待機中（${seconds}秒経過）`;
 }
+
+type PrefillStep = {
+    layer?: { index: number; count: number };
+    round: number;
+    startedAt: number;
+    done?: number;
+    total?: number;
+    sampledAt?: number;
+    observedRate?: number;
+    timing?: PrefillTiming;
+};
 
 type ThinkingPreview = {
     number: number;
@@ -92,7 +104,15 @@ export class StaffAIStreamState {
     private timedOutputTokens = 0;
     private timedOutputSeconds = 0;
     private callIndex = 0;
-    private prefill: { startedAt: number; done?: number; total?: number } | null = null;
+    private prefill: PrefillStep | null = null;
+    private prefillSteps = new Map<number, PrefillStep>();
+
+    private drafting = false;
+
+    public noteBufferedAnswer(): void {
+        this.drafting = true;
+        this.prefill = null;
+    }
 
     get thinkingPhaseCount(): number { return this.thinkingPhases; }
 
@@ -192,7 +212,7 @@ export class StaffAIStreamState {
             this.cacheAvailable = true;
         }
         if (delta.generatedSeconds && delta.generatedSeconds > 0 && (delta.outputTokens || 0) > 0) {
-            this.timedOutputTokens += delta.outputTokens!;
+            this.timedOutputTokens += delta.predictedTokens ?? delta.outputTokens!;
             this.timedOutputSeconds += delta.generatedSeconds;
         } else if (delta.predictedPerSecond && delta.predictedPerSecond > 0) {
             const count = delta.predictedTokens && delta.predictedTokens > 0 ? delta.predictedTokens : 1;
@@ -276,7 +296,7 @@ export class StaffAIStreamState {
         const speed = this.timedOutputSeconds > 0
             ? (this.timedOutputTokens / this.timedOutputSeconds).toFixed(1) : '—';
         const footer = isComplete
-            ? `-# ${speed} toks/s · 合計 ${this.usageReceived ? `${this.promptTokens + this.completionTokens} toks (in ${this.promptTokens} / out ${this.completionTokens})` : '未取得 (API未提供)'}`
+            ? `-# 出力 ${speed} toks/s · 合計 ${this.usageReceived ? `${this.promptTokens + this.completionTokens} toks (in ${this.promptTokens} / out ${this.completionTokens})` : '未取得 (API未提供)'}`
             : '-# ▌ 生成中…';
         const latest = this.tools.slice(-2);
         const statusLines = latest.map(tool => {
@@ -284,6 +304,8 @@ export class StaffAIStreamState {
             return `-# ${info.name} — ${info.value}`;
         });
         const prefillLine = !isComplete ? this.prefillProgressLine(Date.now()) : null;
+        const prefillHistory = this.prefillHistoryLines(isComplete);
+        if (prefillHistory.length) statusLines.unshift(...prefillHistory.map(line => `-# ${line}`));
         if (prefillLine) statusLines.unshift(`-# ${prefillLine}`);
         // Keep the rolling thought preview visible while answer text streams too.
         const showThinking = !isComplete && this.hasReasoning;
@@ -296,7 +318,10 @@ export class StaffAIStreamState {
         if (!this.ansiColors && !isComplete && !this.hasReasoning) {
             statusLines.unshift('-# 💭 Thinking · 詳細待機中');
         }
-        const activity = !this.ansiColors && statusLines.length ? '\n' + statusLines.join('\n') : '';
+        const textStatusLines = this.ansiColors
+            ? [prefillLine, ...prefillHistory].filter(Boolean).map(line => `-# ${line}`)
+            : statusLines;
+        const activity = textStatusLines.length ? '\n' + textStatusLines.join('\n') : '';
         // Optional ANSI decoration for desktop Discord. Plain Markdown above it
         // stays readable on mobile and other clients without ANSI rendering.
         const ansi = this.ansiColors
@@ -323,7 +348,7 @@ export class StaffAIStreamState {
         // Keep token usage at the very bottom, after optional tool progress.
         const suffix = (showThinking ? '' : status) + '\n' + footer;
         const response = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer))) || (
-            showThinking ? '' : isComplete ? '（応答なし）' : this.tools.length ? '処理中…' : '考え中…'
+            showThinking ? '' : isComplete ? '（応答なし）' : this.drafting ? '回答を生成中…' : this.tools.length ? '処理中…' : '考え中…'
         );
         const separatorLength = showThinking && prefix && response ? 1 : 0;
         const available = Math.max(0, DISCORD_LIMIT - prefix.length - suffix.length - separatorLength);
@@ -336,23 +361,84 @@ export class StaffAIStreamState {
         return (body + suffix).slice(0, DISCORD_LIMIT);
     }
 
-    /** Request sent; show only actual elapsed time until the first real output/tool event. */
-    public notePrefillStart(_estimatedTokens: number): void {
-        this.prefill = { startedAt: Date.now() };
+    /** Request sent; until real telemetry arrives, only the actual wait is shown. */
+    public notePrefillStart(_estimatedTokens: number, round = 0, now = Date.now()): void {
+        this.drafting = false;
+        this.prefill = { round, startedAt: now };
+        this.prefillSteps.set(round, this.prefill);
     }
 
-    /** Real per-token prefill progress from the backend (never an estimate). */
-    public notePrefillProgress(done: number, total: number): void {
-        if (!this.prefill) this.prefill = { startedAt: Date.now() };
-        this.prefill.done = done;
-        this.prefill.total = total;
+    /** Real token counts. A rate from two events is labeled receipt delta, not engine timing. */
+    public notePrefillProgress(done: number, total: number, round = 0, now = Date.now(), layer?: { index: number; count: number }): void {
+        if (!Number.isSafeInteger(done) || !Number.isSafeInteger(total) || done < 0 || total <= 0) return;
+        if (!this.prefill && !this.prefillSteps.has(round)) this.notePrefillStart(0, round, now);
+        const step = this.prefill;
+        if (!step || step.round !== round) return;
+        const clamped = Math.min(done, total);
+        if (step.done !== undefined) {
+            // Ignore stale/duplicate progress so it cannot create a false change in speed.
+            if (step.total !== total || clamped < step.done) return;
+            if (clamped === step.done) {
+                if (layer && clamped < total && (!step.layer || layer.index > step.layer.index)) step.layer = layer;
+                return;
+            }
+            const dt = now - (step.sampledAt ?? now);
+            if (dt >= 50) step.observedRate = ((clamped - step.done) / dt) * 1000;
+        }
+        step.layer = clamped < total ? layer : undefined;
+        step.done = clamped;
+        step.total = total;
+        step.sampledAt = now;
+    }
+
+    public notePrefillTiming(timing: PrefillTiming, round = 0): void {
+        let step = this.prefillSteps.get(round);
+        if (!step) {
+            step = { round, startedAt: Date.now() };
+            this.prefillSteps.set(round, step);
+        }
+        const { tokens, elapsedMs, tokensPerSecond } = timing;
+        step.timing = {
+            tokens: tokens ?? step.timing?.tokens,
+            elapsedMs: elapsedMs ?? step.timing?.elapsedMs,
+            tokensPerSecond: tokensPerSecond ?? step.timing?.tokensPerSecond,
+        };
+    }
+
+    private prefillMeasurements(step: PrefillStep): string {
+        const rate = (n: number) => n.toLocaleString('en-US', {maximumFractionDigits: 1});
+        const timing = step.timing;
+        if (timing) {
+            const tokens = timing.tokens !== undefined ? `${timing.tokens.toLocaleString('en-US')} tok` : '';
+            const elapsed = timing.elapsedMs !== undefined ? `${(timing.elapsedMs / 1000).toFixed(2)}秒` : '';
+            const speed = timing.tokensPerSecond !== undefined ? `${rate(timing.tokensPerSecond)} tok/s（バックエンド計測）` : '';
+            return [tokens, elapsed, speed].filter(Boolean).join(' · ');
+        }
+        return step.observedRate !== undefined
+            ? `${rate(step.observedRate)} tok/s（受信差分）` : '';
     }
 
     private prefillProgressLine(now: number): string | null {
-        if (!this.prefill) return null;
-        const progress = typeof this.prefill.done === 'number' && typeof this.prefill.total === 'number'
-            ? { done: this.prefill.done, total: this.prefill.total } : null;
-        return formatPrefillProgress(0, now - this.prefill.startedAt, progress);
+        const step = this.prefill;
+        if (!step) return null;
+        const progress = step.done !== undefined && step.total !== undefined
+            ? { done: step.done, total: step.total, layer: step.layer } : null;
+        const line = formatPrefillProgress(0, now - step.startedAt, progress);
+        const measurements = this.prefillMeasurements(step);
+        if (!line && !measurements) return null;
+        return [line, measurements].filter(Boolean).join(' · ') + (progress || measurements || step.round > 0 ? ` · Prefill #${step.round + 1}` : '');
+    }
+
+    private prefillHistoryLines(isComplete: boolean): string[] {
+        const observed = [...this.prefillSteps.values()]
+            .filter(step => (isComplete || step !== this.prefill) && (step.timing || step.done !== undefined));
+        const lines = observed.slice(-6).map(step => {
+            const counts = !step.timing && step.done !== undefined
+                ? `${step.done.toLocaleString('en-US')} / ${step.total?.toLocaleString('en-US')} tok` : '';
+            return `Prefill #${step.round + 1} · ${[counts, this.prefillMeasurements(step)].filter(Boolean).join(' · ')}`;
+        });
+        if (observed.length > lines.length) lines.unshift(`Prefill 計測: 直近${lines.length}回を表示`);
+        return lines;
     }
 
     usageMetrics() {
@@ -425,8 +511,9 @@ export class StaffAIStreamState {
         const visibleTools = visible.filter(item => item.kind === 'tool').length;
         const description = [
             !isComplete ? active.length ? 'ツールを使用しています。'
-                : this.content ? '回答を生成しています。' : '💭 応答を準備しています。' : '',
+                : (this.content || this.drafting) ? '回答を生成しています。' : this.hasReasoning ? 'Thinkingを受信しています。' : '💭 応答を準備しています。' : '',
             prefillLine ?? '',
+            ...this.prefillHistoryLines(isComplete),
             isComplete && this.hasReasoning ? `💭 Thinking · 完了（${this.reasoningCharacters}文字）` : '',
             this.tools.length ? `ツール ${this.tools.length}件 · 完了 ${completed}件 · 失敗 ${failed}件` : '',
             isComplete && active.length ? `未完了 ${active.length}件` : '',
@@ -450,11 +537,11 @@ export class StaffAIStreamState {
         const embed: APIEmbed = {
             title: isComplete ? failed || active.length ? '回答完了（一部ツールが失敗・未完了）' : '回答完了'
                 : active.some(tool => tool.phase === '実行中') ? '🛠️ ツール実行中'
-                : active.length ? '🧩 ツール呼び出しを生成中' : this.content ? '✍️ 回答を生成中' : prefillLine ? '⏳ 初回出力待機中' : '💭 応答を準備中',
+                : active.length ? '🧩 ツール呼び出しを生成中' : (this.content || this.drafting) ? '✍️ 回答を生成中' : this.hasReasoning && !prefillLine ? '💭 Thinking中' : prefillLine ? '⏳ 入力を読み込み中' : '💭 応答を準備中',
             color: isComplete ? failed || active.length ? 0xF4A261 : 0x47C989 : 0x53C4E6,
             ...(description ? {description} : {}),
             ...(fields.length ? {fields} : {}),
-            footer: {text: `${speed} toks/s · ${tokens}`},
+            footer: {text: `出力 ${speed} toks/s · ${tokens}`},
         };
         const full = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer)));
         const overflow = full.length > DISCORD_LIMIT;

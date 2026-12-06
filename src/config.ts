@@ -36,6 +36,7 @@ export interface AppConfig {
         rateLimitMaxWaitMs?: number;
     };
     pexAi?: {
+        webSearchEndpoint?: string;
         endpoint: string;
         model: string;
         channelModel?: string;
@@ -119,6 +120,7 @@ export const config: Required<AppConfig> = {
     },
     pexAi: {
         endpoint: raw.pexAi?.endpoint || 'http://api.pexserver.com:9000/v1',
+        webSearchEndpoint: raw.pexAi?.webSearchEndpoint || 'http://api.pexserver.com:9000/v1',
         model: pexModel,
         channelModel,
         contentSafetyModel,

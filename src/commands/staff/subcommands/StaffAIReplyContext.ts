@@ -1,3 +1,4 @@
+import { staffMp4Part } from './StaffAIVideo.js';
 import type { Message } from 'discord.js';
 
 const ID = /^\d{17,20}$/;
@@ -95,13 +96,19 @@ export async function loadStaffReplyImageParts(
 ): Promise<{ imageParts: OpenAIContentPart[]; failed: number }> {
     const parts: OpenAIContentPart[] = [];
     let failed = 0;
+    // Prefer a real, bounded MP4 on the explicitly referenced Discord posts.
+    for (const message of messages) {
+        for (const attachment of message.attachments.values()) {
+            const clip = staffMp4Part(attachment);
+            if (clip) return { imageParts: [clip], failed: 0 };
+        }
+    }
     const urls = [...new Set(messages.flatMap(imageSourceUrls))].slice(0, MAX_REPLY_IMAGES);
     for (const url of urls) {
         try {
-            if (/\.(gif|mp4|webm|mov)(?:\?|$)/i.test(url)) {
-                parts.push(/\.gif(?:\?|$)/i.test(url)
-                    ? { type: 'image_url', image_url: { url, detail: 'auto' } }
-                    : { type: 'video_url', video_url: { url } });
+            if (/\.(mp4|webm|mov)(?:\?|$)/i.test(url)) { failed++; continue; }
+            if (/\.gif(?:\?|$)/i.test(url)) {
+                parts.push({ type: 'image_url', image_url: { url, detail: 'auto' } });
                 continue;
             }
             const response = await fetchImage(url, { signal: AbortSignal.timeout(7000) });

@@ -276,3 +276,38 @@ test('Real Responses SSE exposes generating arguments before execution and resol
         await new Promise<void>(resolve => server.close(() => resolve()));
     }
 });
+
+test('Prefill advances ahead of the ordinary edit timer and coalesces intermediate snapshots', async () => {
+    const seen: string[] = [];
+    let unpause!: () => void;
+    const inFlight = new Promise<void>(resolve => { unpause = resolve; });
+    let resolveProgress!: () => void;
+    const published = new Promise<void>(resolve => { resolveProgress = resolve; });
+    const updates = new StaffAILiveUpdates<string>(async value => {
+        seen.push(value);
+        if (value === 'start') await inFlight;
+        if (value === '75%+elapsed') resolveProgress();
+    }, 10_000, undefined, 2, 1);
+    updates.queue('start');
+    await Promise.resolve();
+    updates.queue('elapsed');
+    unpause();
+    // Give the first send time to finish so the normal edit timer is already armed.
+    await new Promise(resolve => setTimeout(resolve, 10));
+    updates.queue('25%', false, true);
+    updates.queue('75%', false, true);
+    updates.queue('75%+elapsed');
+    try {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([published, new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('Prefill sat behind the normal edit timer')), 500);
+            })]);
+        } finally {
+            clearTimeout(timeout);
+        }
+        assert.deepEqual(seen, ['start', '25%', '75%+elapsed']);
+    } finally {
+        await updates.finish();
+    }
+});

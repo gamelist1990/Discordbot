@@ -3,6 +3,8 @@ export class StaffAILiveUpdates<T> {
     private milestones: T[] = [];
     private latest: T | undefined;
     private timer: ReturnType<typeof setTimeout> | undefined;
+    private timerDue = 0;
+    private latestFast = false;
     private sending = false;
     private closed = false;
     private failed = false;
@@ -12,25 +14,32 @@ export class StaffAILiveUpdates<T> {
 
     constructor(private readonly send: (payload: T) => Promise<unknown>, private readonly intervalMs = 600,
         private readonly onError: (error: unknown) => void = () => {},
-        private readonly maxPendingMilestones = 8) {}
+        private readonly maxPendingMilestones = 8,
+        private readonly progressIntervalMs = intervalMs) {}
 
-    queue(payload: T, milestone = false): void {
+    queue(payload: T, milestone = false, progress = false): void {
         if (this.closed || this.failed) return;
         const key = JSON.stringify(payload);
         if (key === this.lastQueued) return;
         this.lastQueued = key;
         if (milestone) {
             this.latest = undefined;
+            this.latestFast = false;
             this.milestones.push(payload);
             while (this.milestones.length > Math.max(1, this.maxPendingMilestones)) this.milestones.shift();
-        } else this.latest = payload;
+        } else {
+            this.latest = payload;
+            // A timer heartbeat may refresh the snapshot, but may not postpone actual progress.
+            this.latestFast ||= progress;
+        }
         this.pump();
     }
 
     /** Drain actual tool transitions before the caller writes the final response. */
-    finish(): Promise<void> {
+    finish(discardPending = false): Promise<void> {
         this.closed = true;
         this.latest = undefined;
+        if (discardPending) this.milestones = [];
         if (!this.sending && !this.milestones.length) {
             if (this.timer) clearTimeout(this.timer);
             this.timer = undefined;
@@ -42,18 +51,28 @@ export class StaffAILiveUpdates<T> {
     }
 
     private pump(): void {
-        if (this.sending || this.timer) return;
+        if (this.sending) return;
         if (!this.milestones.length && this.latest === undefined) {
             for (const resolve of this.waiters.splice(0)) resolve();
             return;
         }
-        const wait = Math.max(0, this.intervalMs - (Date.now() - this.lastSentAt));
-        if (wait) {
-            this.timer = setTimeout(() => { this.timer = undefined; this.pump(); }, wait);
+        const now = Date.now();
+        const interval = this.latestFast && !this.milestones.length ? this.progressIntervalMs : this.intervalMs;
+        const due = this.lastSentAt + interval;
+        if (this.timer && this.timerDue === due && due > now) return;
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = undefined;
+        if (due > now) {
+            this.timerDue = due;
+            this.timer = setTimeout(() => { this.timer = undefined; this.pump(); }, due - now);
             return;
         }
-        const payload = this.milestones.shift() ?? this.latest!;
-        if (!this.milestones.length && payload === this.latest) this.latest = undefined;
+        const milestone = this.milestones.length > 0;
+        const payload = milestone ? this.milestones.shift()! : this.latest!;
+        if (!milestone) {
+            this.latest = undefined;
+            this.latestFast = false;
+        }
         this.sending = true;
         this.lastSentAt = Date.now();
         void Promise.resolve().then(() => this.send(payload)).catch(error => {

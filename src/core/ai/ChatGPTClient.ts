@@ -1,4 +1,6 @@
 // src/core/ai/ChatGPTClient.ts
+import { staffGemmaPrefixProof, type StaffGemmaPrefixScope } from './StaffGemmaPrefixScope.js';
+import { extractTextFormToolCall } from './TextFormToolCall.js';
 import OpenAI from 'openai';
 import { toolResultError, toolStepArguments } from './ToolResultStatus.js';
 import { executeToolBatch } from './ToolCallBatch.js';
@@ -23,6 +25,28 @@ import {
     ToolHandler,
 } from '../../types/openai.js';
 
+export type PrefillLayer = { index: number; count: number };
+export type PrefillProgress = { done: number; total: number; layer?: PrefillLayer };
+
+export type PrefillTiming = { tokens?: number; elapsedMs?: number; tokensPerSecond?: number };
+
+/** Explicit backend prompt timing only; do not use usage, estimated size, or decode timing. */
+export function prefillTimingOf(value: unknown): PrefillTiming | null {
+    if (typeof value !== 'object' || value === null) return null;
+    const timing = value as Record<string, unknown>;
+    const number = (value: unknown, min: number) =>
+        typeof value === 'number' && Number.isFinite(value) && value >= min ? value : undefined;
+    const reportedTokens = number(timing.prompt_n, 0);
+    const tokens = reportedTokens !== undefined && Number.isSafeInteger(reportedTokens) ? reportedTokens : undefined;
+    const ms = number(timing.prompt_ms, 0);
+    const elapsedMs = ms !== undefined && ms > 0 ? ms : undefined;
+    const direct = number(timing.prompt_per_second, 0);
+    const ratio = tokens !== undefined && tokens > 0 && elapsedMs !== undefined ? tokens / (elapsedMs / 1000) : undefined;
+    const tokensPerSecond = direct && direct > 0 ? direct : ratio && Number.isFinite(ratio) ? ratio : undefined;
+    if (elapsedMs === undefined && tokensPerSecond === undefined) return null;
+    return { tokens, elapsedMs, tokensPerSecond };
+}
+
 export interface ChatOptions {
     model?: ModelSelectionInput;
     strictModel?: boolean;
@@ -46,13 +70,23 @@ export interface ChatOptions {
     /** 各モデル呼び出しの送信直前に呼ばれる。表示用の prefill 進捗推定に使う。 */
     onPrefillStart?: (info: { round: number; estimatedPromptTokens: number }) => void;
     /** 実 prefill 進捗（Strata の strata.prefill チャンク／Responses の response.prefill_progress イベント）。対応バックエンドでのみ呼ばれる。 */
-    onPrefillProgress?: (info: { round: number; done: number; total: number }) => void;
+    onPrefillProgress?: (info: PrefillProgress & { round: number }) => void;
+    /** Backend-reported or directly derived prompt timing, when the backend exposes it. */
+    onPrefillTiming?: (info: PrefillTiming & { round: number }) => void;
     /** Force a short ordered tool sequence once per tool round, then return to automatic selection. */
     forceToolSequence?: string[];
     /** Return a verified final answer when the caller knows this tool batch completed its task. */
     completeAfterTools?: (results: Array<{ name: string; output: string }>) => string | undefined;
     /** Hold each turn's text until complete; tool-turn prose is narration. */
     suppressToolTurnText?: boolean;
+    /** Shared between initial, tool continuation, and the caller's one recovery. */
+    requestBudget?: ModelRequestBudget;
+    maxToolRounds?: number;
+    maxRateLimitRounds?: number;
+    disableTools?: boolean;
+    allowedToolNames?: readonly string[];
+    staffGemmaPrefixScope?: StaffGemmaPrefixScope;
+    onBufferedAnswer?: (round: number) => void;
     signal?: AbortSignal;
     priority?: AIRequestPriority;
     /**
@@ -60,6 +94,17 @@ export interface ChatOptions {
      * guildId が無い呼び出しは全体統計にだけ入る。
      */
     usageContext?: { guildId?: string | null; purpose?: string };
+}
+
+export class AIRequestBudgetError extends Error {}
+export class ModelRequestBudget {
+    private count = 0;
+    constructor(private readonly limit: number) {}
+    get used(): number { return this.count; }
+    take(): void {
+        if (this.count >= this.limit) throw new AIRequestBudgetError('AI request limit reached');
+        this.count++;
+    }
 }
 
 export interface ToolExecutionStep {
@@ -190,6 +235,7 @@ export class ChatGPTClient {
     private static readonly DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
 
     private readonly apiKey: string;
+    private textFormCallCounter = 0;
     private readonly apiEndpoint: string;
     private readonly defaultModel: string;
     private readonly proxyEndpoints: string[];
@@ -419,7 +465,7 @@ export class ChatGPTClient {
                     this.notifyPrefillStart(options, toolRound, payload);
                     const response = await client.chat.completions.create(
                         payload as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
-                        { signal: options?.signal },
+                        { signal: options?.signal, ...(options?.requestBudget ? { maxRetries: 0 } : {}) },
                     );
                     this.throwIfAborted(options?.signal);
                     const typedResponse = response as unknown as OpenAIChatCompletionResponse;
@@ -445,7 +491,7 @@ export class ChatGPTClient {
                     return typedResponse;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError) throw error;
+                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     const rateLimitInfo = this.buildRateLimitWaitInfo(error, options, auth.apiEndpoint, model);
                     if (rateLimitInfo) {
@@ -458,7 +504,7 @@ export class ChatGPTClient {
             }
         }
 
-        if (rateLimitWaits.length > 0 && rateLimitRound < this.maxRateLimitWaitRounds) {
+        if (rateLimitWaits.length > 0 && rateLimitRound < (options?.maxRateLimitRounds ?? this.maxRateLimitWaitRounds)) {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
@@ -484,7 +530,9 @@ export class ChatGPTClient {
             throw new Error('No compatible model could be resolved from the configured endpoint.');
         }
 
-        const toolDefinitions = Array.from(this.tools.values()).map(tool => tool.definition);
+        const toolDefinitions = options?.disableTools || toolRound >= (options?.maxToolRounds ?? Infinity)
+            ? [] : Array.from(this.tools.values()).map(tool => tool.definition)
+                .filter(tool => !options?.allowedToolNames || options.allowedToolNames.includes(tool.function.name));
         let lastError: unknown = null;
         const rateLimitWaits: RateLimitWaitInfo[] = [];
 
@@ -519,7 +567,7 @@ export class ChatGPTClient {
                     this.notifyPrefillStart(options, toolRound, payload);
                     const stream = await client.chat.completions.create(
                         payload as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
-                        { signal: options?.signal },
+                        { signal: options?.signal, ...(options?.requestBudget ? { maxRetries: 0 } : {}) },
                     );
 
                     for await (const chunk of stream as AsyncIterable<unknown>) {
@@ -529,9 +577,14 @@ export class ChatGPTClient {
                         const typedChunk = chunk as OpenAIChatCompletionChunk;
                         lastChunk = typedChunk;
                         const strataPrefill = ChatGPTClient.strataPrefillOf(chunk);
-                        if (strataPrefill) this.notifyPrefillProgress(options, toolRound, strataPrefill.done, strataPrefill.total);
+                        if (strataPrefill) this.notifyPrefillProgress(options, toolRound, strataPrefill);
                         if (typedChunk.usage) capturedUsage = typedChunk.usage;
-                        if (typedChunk.timings) capturedTimings = typedChunk.timings;
+                        if (typedChunk.timings) {
+                            capturedTimings = typedChunk.timings;
+                            this.notifyPrefillTiming(options, toolRound, typedChunk.timings);
+                        }
+                        // Nonstandard Strata progress/telemetry chunks may omit choices entirely.
+                        if (!Array.isArray(typedChunk.choices)) continue;
                         const deltaToolCalls = typedChunk.choices[0]?.delta?.tool_calls;
 
                         if (deltaToolCalls) {
@@ -595,7 +648,7 @@ export class ChatGPTClient {
                     return;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError) throw error;
+                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     if (emittedChunk) {
                         break;
@@ -612,7 +665,7 @@ export class ChatGPTClient {
             }
         }
 
-        if (rateLimitWaits.length > 0 && rateLimitRound < this.maxRateLimitWaitRounds) {
+        if (rateLimitWaits.length > 0 && rateLimitRound < (options?.maxRateLimitRounds ?? this.maxRateLimitWaitRounds)) {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
@@ -640,7 +693,9 @@ export class ChatGPTClient {
             throw new Error('No compatible model could be resolved from the configured endpoint.');
         }
 
-        const toolDefinitions = Array.from(this.tools.values()).map(tool => tool.definition);
+        const toolDefinitions = options?.disableTools || toolRound >= (options?.maxToolRounds ?? Infinity)
+            ? [] : Array.from(this.tools.values()).map(tool => tool.definition)
+                .filter(tool => !options?.allowedToolNames || options.allowedToolNames.includes(tool.function.name));
         let lastError: unknown = null;
         const rateLimitWaits: RateLimitWaitInfo[] = [];
 
@@ -682,6 +737,7 @@ export class ChatGPTClient {
                     const thinkingStream = options?.chatTemplateKwargs?.enable_thinking === true
                         && /ornith/i.test(model) ? new ThinkingStreamDemux() : null;
                     let pendingText = '';
+                    let announcedAnswer = false;
                     const deliverDelta = (delta: ResponseApiStreamDelta): void => {
                         if (toolRound > 0 && delta.type !== 'usage' && !firstContentReceived) {
                             firstContentReceived = true;
@@ -697,42 +753,62 @@ export class ChatGPTClient {
                             });
                         }
                         emittedDelta = true;
-                        if (options?.suppressToolTurnText && delta.type === 'text') pendingText += delta.text;
-                        else onDeltaReceive(delta);
+                        if (options?.suppressToolTurnText && delta.type === 'text') {
+                            pendingText += delta.text;
+                            if (!announcedAnswer && delta.text.trim()) {
+                                announcedAnswer = true;
+                                options.onBufferedAnswer?.(toolRound);
+                            }
+                        } else onDeltaReceive(delta);
                     };
                     const result = await this.streamResponseApiPayload(auth, payload, (delta) => {
                         for (const item of thinkingStream ? thinkingStream.push(delta) : [delta]) deliverDelta(item);
                     }, options?.signal, (call, complete) => this.notifyToolCallDelta(options, call, toolRound + 1, complete),
-                    (done, total) => this.notifyPrefillProgress(options, toolRound, done, total));
+                    progress => this.notifyPrefillProgress(options, toolRound, progress),
+                    timings => this.notifyPrefillTiming(options, toolRound, timings),
+                    model === 'Gemma-4-E4B-it-QAT-Native' ? options?.staffGemmaPrefixScope : undefined,
+                    Boolean(options?.requestBudget));
                     for (const item of thinkingStream?.finish() ?? []) deliverDelta(item);
                     this.throwIfAborted(options?.signal);
 
+                    // Some models answer with `{ "tool_name": ..., "params": ... }`
+                    // as text. Convert exactly that unambiguous shape into a real
+                    // call for this round; anything else keeps the old behavior.
+                    const converted = this.textFormToolCall(result, pendingText, toolDefinitions, toolRound, options);
+                    const functionCalls = converted ? [converted.call] : result.functionCalls;
+                    const outputItems = converted ? converted.outputItems : result.outputItems;
+                    const bufferedAnswer = converted ? converted.remainingText : pendingText;
+
                     const requiredTool = this.forcedToolForRound(options, toolDefinitions, toolRound);
-                    if (requiredTool && result.functionCalls.length === 0) {
+                    if (requiredTool && functionCalls.length === 0) {
                         throw new Error(`Required tool was not called: ${requiredTool}`);
                     }
 
                     // XML-only tool turns are not executable calls, but their preceding
                     // prose is still narration. Never release it to a live preview.
-                    if (options?.suppressToolTurnText && !result.functionCalls.length
-                        && !result.hasToolProtocol && pendingText) {
-                        onDeltaReceive({ type: 'text', text: pendingText });
+                    if (options?.suppressToolTurnText && !functionCalls.length
+                        && !result.hasToolProtocol && bufferedAnswer) {
+                        onDeltaReceive({ type: 'text', text: bufferedAnswer });
                     }
 
-                    if (result.functionCalls.length > 0) {
+                    if (functionCalls.length > 0) {
+                        if (!toolDefinitions.length || toolRound >= (options?.maxToolRounds ?? Infinity) ||
+                            (options?.requestBudget && functionCalls.length > 3)) {
+                            throw new AIRequestBudgetError('unexpected or excessive tool calls');
+                        }
                         this.progress.getStore()?.assertToolsAllowed();
                         this.debugToolCall('model-requested', {
                             api: 'responses',
                             round: toolRound + 1,
-                            calls: result.functionCalls.map(call => ({
+                            calls: functionCalls.map(call => ({
                                 callId: call.callId,
                                 name: call.name,
                                 arguments: this.debugPreview(call.arguments),
                             })),
                         });
-                        const toolOutputs = await this.executeResponseFunctionCalls(result.functionCalls, options, toolRound + 1);
+                        const toolOutputs = await this.executeResponseFunctionCalls(functionCalls, options, toolRound + 1);
                         if (toolOutputs.length > 0) {
-                            const completed = options?.completeAfterTools?.(result.functionCalls.map((call, index) => ({
+                            const completed = options?.completeAfterTools?.(functionCalls.map((call, index) => ({
                                 name: call.name, output: String(toolOutputs[index]?.output ?? ''),
                             })));
                             if (completed !== undefined) {
@@ -744,7 +820,7 @@ export class ChatGPTClient {
                             // 完全な会話入力を再送し、call_id/nameの対応を確実に保つ。
                             const continuationInput = [
                                 ...currentInput,
-                                ...result.outputItems,
+                                ...outputItems,
                                 ...toolOutputs,
                             ];
                             this.debugToolCall('continuation', {
@@ -774,7 +850,7 @@ export class ChatGPTClient {
                     return;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError) throw error;
+                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     const modelLimitError = this.isModelLimitError(error);
                     this.debugToolCall('model-failed', {
@@ -803,7 +879,7 @@ export class ChatGPTClient {
             }
         }
 
-        if (rateLimitWaits.length > 0 && rateLimitRound < this.maxRateLimitWaitRounds) {
+        if (rateLimitWaits.length > 0 && rateLimitRound < (options?.maxRateLimitRounds ?? this.maxRateLimitWaitRounds)) {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
@@ -882,9 +958,18 @@ export class ChatGPTClient {
         return normalized;
     }
 
-    private createClient(auth: ClientAuth): OpenAI {
+    private createClient(auth: ClientAuth, prefixScope?: StaffGemmaPrefixScope): OpenAI {
         return new OpenAI({ apiKey: auth.apiKey, baseURL: auth.apiEndpoint,
-            fetch: async (input, init) => normalizeProxyError(await fetch(input, init), auth.apiKey),
+            fetch: async (input, init) => {
+                const url=typeof input==='string' ? input : input instanceof URL ? input.href : input.url;
+                const signed=prefixScope ? staffGemmaPrefixProof(url,init?.method??'GET',init?.body,prefixScope) : null;
+                if(signed){
+                    const headers=new Headers(init?.headers);
+                    headers.set('X-Strata-Bot-Prefix',signed);
+                    return normalizeProxyError(await fetch(input,{...init,headers}),auth.apiKey);
+                }
+                return normalizeProxyError(await fetch(input, init),auth.apiKey);
+            },
         });
     }
 
@@ -898,6 +983,13 @@ export class ChatGPTClient {
     ): Record<string, unknown> {
         const stalled = this.progress.getStore()?.stalled;
         const forcedTool = stalled ? null : this.forcedToolForRound(options, tools, toolRound);
+        // A user-forced native Gemma call does not need a separate planning pass.
+        // Follow-up synthesis keeps the user's requested Thinking level.
+        if (forcedTool && model === 'Gemma-4-E4B-it-QAT-Native' && options &&
+            !(options.staffGemmaPrefixScope && process.env.STAFF_GEMMA_PREFIX_KEYFILE)) {
+            options = { ...options, reasoningEffort: 'none',
+                chatTemplateKwargs: { ...options.chatTemplateKwargs, enable_thinking: false } };
+        }
         return {
             model,
             input: stalled ? [...input, { role: 'system', content: AI_LOOP_FINALIZE_INSTRUCTION }] : input,
@@ -908,6 +1000,7 @@ export class ChatGPTClient {
                 : options?.maxTokens ?? 1024,
             top_p: options?.topP ?? 1,
             stream: true,
+            ...(options?.onPrefillProgress ? { return_progress: true } : {}),
             ...(options?.reasoningEffort
                 ? { reasoning: { effort: options.reasoningEffort } }
                 : {}),
@@ -917,7 +1010,7 @@ export class ChatGPTClient {
             ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
             ...(tools.length > 0 ? {
                 tools: this.convertToolsToResponseTools(tools),
-                parallel_tool_calls: !stalled && !forcedTool,
+                parallel_tool_calls: !options?.requestBudget && !stalled && !forcedTool,
                 tool_choice: stalled ? 'none' : forcedTool ? { type: 'function', name: forcedTool } : 'auto',
             } : stalled ? { tool_choice: 'none' } : {}),
         };
@@ -983,13 +1076,16 @@ export class ChatGPTClient {
         onDeltaReceive: (delta: ResponseApiStreamDelta) => void,
         signal?: AbortSignal,
         onToolCallDelta?: (call: ResponseFunctionCallItem, complete: boolean) => void,
-        onPrefillProgress?: (done: number, total: number) => void,
+        onPrefillProgress?: (progress: PrefillProgress) => void,
+        onPrefillTiming?: (timings: unknown) => void,
+        prefixScope?: StaffGemmaPrefixScope,
+        boundedRequest = false,
     ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean }> {
         this.throwIfAborted(signal);
-        const client = this.createClient(auth);
+        const client = this.createClient(auth, prefixScope);
         const stream = await client.responses.create(
             payload as unknown as OpenAI.Responses.ResponseCreateParamsStreaming,
-            { signal },
+            { signal, ...(boundedRequest ? {maxRetries:0} : {}) },
         );
         let responseId: string | null = null;
         const functionCallsByKey = new Map<string, ResponseFunctionCallItem>();
@@ -1008,11 +1104,13 @@ export class ChatGPTClient {
 
         const handleEvent = (data: any): void => {
             const strataPrefill = ChatGPTClient.strataPrefillOf(data);
-            if (strataPrefill) { onPrefillProgress?.(strataPrefill.done, strataPrefill.total); return; }
+            if (data?.timings) onPrefillTiming?.(data.timings);
+            if (data?.response?.timings) onPrefillTiming?.(data.response.timings);
+            if (strataPrefill) { onPrefillProgress?.(strataPrefill); return; }
             responseId = this.extractResponseId(data) ?? responseId;
 
             const eventType = typeof data?.type === 'string' ? data.type : '';
-            if (eventType === 'response.completed') {
+            if (eventType === 'response.completed' || eventType === 'response.incomplete') {
                 const usage = data?.response?.usage;
                 const tokenCount = (value: unknown): number | undefined =>
                     typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -1020,9 +1118,10 @@ export class ChatGPTClient {
                 const outputTokens = tokenCount(usage?.output_tokens);
                 const totalTokens = tokenCount(usage?.total_tokens);
                 if (inputTokens !== undefined || outputTokens !== undefined || totalTokens !== undefined) {
-                    const speed = tokenCount(data?.timings?.predicted_per_second);
-                    const generated = tokenCount(data?.timings?.predicted_n);
-                    const predictedMs = tokenCount(data?.timings?.predicted_ms);
+                    const timings = data?.timings ?? data?.response?.timings;
+                    const speed = tokenCount(timings?.predicted_per_second);
+                    const generated = tokenCount(timings?.decoded_timing_n ?? timings?.predicted_n);
+                    const predictedMs = tokenCount(timings?.predicted_ms);
                     onDeltaReceive({
                         type: 'usage', inputTokens, outputTokens, totalTokens,
                         predictedTokens: generated, predictedPerSecond: speed,
@@ -1101,7 +1200,7 @@ export class ChatGPTClient {
             handleEvent(event);
             // A completed Responses event already includes final output and usage.
             // Do not wait for a delayed proxy EOF before executing tools/continuing.
-            if (event.type === 'response.completed') break;
+            if (event.type === 'response.completed' || event.type === 'response.incomplete') break;
         }
 
         // Some compatible Responses endpoints omit output_text delta/done events
@@ -1141,6 +1240,53 @@ export class ChatGPTClient {
                 .filter(call => call.callId && call.name),
             outputItems,
         };
+    }
+
+    /**
+     * Conservative text-form tool call: only when this turn produced no
+     * structured call, no XML tool protocol, and the answer is still buffered
+     * (so the JSON block can be removed before any user sees it).
+     */
+    private textFormToolCall(
+        result: { functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean },
+        pendingText: string,
+        toolDefinitions: OpenAITool[],
+        toolRound: number,
+        options?: ChatOptions,
+    ): { call: ResponseFunctionCallItem; outputItems: any[]; remainingText: string } | undefined {
+        if (!options?.suppressToolTurnText || result.functionCalls.length > 0
+            || result.hasToolProtocol || !pendingText.trim()) return undefined;
+        const converted = extractTextFormToolCall(pendingText, toolDefinitions.map(tool => tool.function.name));
+        if (!converted) return undefined;
+        const callId = `textform_${toolRound}_${++this.textFormCallCounter}`;
+        const call: ResponseFunctionCallItem = {
+            id: `fc_${callId}`,
+            callId,
+            name: converted.name,
+            arguments: JSON.stringify(converted.params),
+        };
+        this.debugToolCall('model-requested-text-form', {
+            api: 'responses',
+            round: toolRound + 1,
+            name: converted.name,
+            arguments: this.debugPreview(call.arguments),
+        });
+        const stripBlock = (text: string): string => text.split(converted.raw).join('').trimEnd();
+        const outputItems = result.outputItems.map((item: any) =>
+            item?.type === 'message' && Array.isArray(item.content)
+                ? { ...item, content: item.content.map((part: any) =>
+                    typeof part?.text === 'string' ? { ...part, text: stripBlock(part.text) } : part) }
+                : item);
+        // The replayed conversation must contain the call the tool output answers.
+        outputItems.push({
+            id: call.id,
+            type: 'function_call',
+            status: 'completed',
+            call_id: callId,
+            name: converted.name,
+            arguments: call.arguments,
+        });
+        return { call, outputItems, remainingText: converted.remainingText };
     }
 
     private extractResponseId(data: any): string | null {
@@ -1223,29 +1369,41 @@ export class ChatGPTClient {
     }
 
     private notifyPrefillStart(options: ChatOptions | undefined, round: number, payload: unknown): void {
+        options?.requestBudget?.take();
         if (!options?.onPrefillStart) return;
         try {
             options.onPrefillStart({ round, estimatedPromptTokens: estimatePromptTokensFromPayload(payload) });
         } catch (error) { Logger.debug('[ChatGPTClient] onPrefillStart callback failed:', error); }
     }
 
-    private notifyPrefillProgress(options: ChatOptions | undefined, round: number, done: number, total: number): void {
+    private notifyPrefillProgress(options: ChatOptions | undefined, round: number, progress: PrefillProgress): void {
+        const { done, total } = progress;
         if (!options?.onPrefillProgress) return;
         if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return;
         try {
-            options.onPrefillProgress({ round, done, total });
+            options.onPrefillProgress({ round, ...progress });
         } catch (error) { Logger.debug('[ChatGPTClient] onPrefillProgress callback failed:', error); }
     }
 
+    private notifyPrefillTiming(options: ChatOptions | undefined, round: number, raw: unknown): void {
+        if (!options?.onPrefillTiming) return;
+        const timing = prefillTimingOf(raw);
+        if (!timing) return;
+        try { options.onPrefillTiming({ round, ...timing }); }
+        catch (error) { Logger.debug('[ChatGPTClient] onPrefillTiming callback failed:', error); }
+    }
+
     /** Chat chunk / Responses イベントから Strata の実 prefill 進捗を取り出す（無ければ null）。 */
-    private static strataPrefillOf(data: unknown): { done: number; total: number } | null {
-        const d = data as { strata?: { prefill?: { done?: unknown; total?: unknown } }, type?: unknown, done?: unknown, total?: unknown } | null;
-        const pf = d?.strata?.prefill;
-        if (pf && typeof pf.done === 'number' && typeof pf.total === 'number') return { done: pf.done, total: pf.total };
-        if (d?.type === 'response.prefill_progress' && typeof d.done === 'number' && typeof d.total === 'number') {
-            return { done: d.done, total: d.total };
-        }
-        return null;
+    private static strataPrefillOf(data: unknown): PrefillProgress | null {
+        type Payload = { done?: unknown; total?: unknown; layer?: { index?: unknown; count?: unknown } };
+        const d = data as (Payload & { strata?: { prefill?: Payload }; type?: unknown }) | null;
+        const pf = d?.strata?.prefill ?? (d?.type === 'response.prefill_progress' ? d : null);
+        if (!pf || typeof pf.done !== 'number' || typeof pf.total !== 'number') return null;
+        const index = pf.layer?.index, count = pf.layer?.count;
+        const layer = typeof index === 'number' && typeof count === 'number'
+            && Number.isSafeInteger(index) && Number.isSafeInteger(count) && index > 0 && index <= count
+            ? { index, count } : undefined;
+        return { done: pf.done, total: pf.total, ...(layer ? { layer } : {}) };
     }
 
     private notifyToolCallDelta(options: ChatOptions | undefined, call: ResponseFunctionCallItem,
@@ -1317,7 +1475,7 @@ export class ChatGPTClient {
                 };
             } catch (error) {
                 this.throwIfAborted(options?.signal);
-                if (error instanceof AIProgressStalledError) throw error;
+                if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
                 this.progress.getStore()?.record(functionCall.name, functionCall.arguments, `Error: ${error instanceof Error ? error.message : String(error)}`);
                 this.debugToolCall('failed', {
                     api: 'responses',
@@ -1522,6 +1680,12 @@ export class ChatGPTClient {
     ): OpenAIChatCompletionRequest {
         const stalled = this.progress.getStore()?.stalled;
         const forcedTool = stalled ? null : this.forcedToolForRound(options, tools, toolRound);
+        // A user-forced native Gemma call does not need a separate planning pass.
+        // Follow-up synthesis keeps the user's requested Thinking level.
+        if (forcedTool && model === 'Gemma-4-E4B-it-QAT-Native' && options) {
+            options = { ...options, reasoningEffort: 'none',
+                chatTemplateKwargs: { ...options.chatTemplateKwargs, enable_thinking: false } };
+        }
         const toolChoice = stalled ? 'none' as const : forcedTool
             ? { type: 'function' as const, function: { name: forcedTool } }
             : 'auto' as const;
@@ -1536,6 +1700,7 @@ export class ChatGPTClient {
         return {
             model,
             messages: stalled ? [...messages, { role: 'system', content: AI_LOOP_FINALIZE_INSTRUCTION }] : messages,
+            ...(stream && options?.onPrefillProgress ? { return_progress: true } : {}),
             temperature: options?.temperature ?? 0.7,
             // gemma4:12b-it-q4_K_M は reasoning も出力トークンを消費するため、
             // 小さすぎる上限では最終 content が空になる。最低 512 を確保する。
@@ -1701,7 +1866,7 @@ export class ChatGPTClient {
                 } as OpenAIChatCompletionMessage;
             } catch (error) {
                 this.throwIfAborted(options?.signal);
-                if (error instanceof AIProgressStalledError) throw error;
+                if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
                 this.progress.getStore()?.record(toolCall.function.name, toolCall.function.arguments, `Error: ${error instanceof Error ? error.message : String(error)}`);
                 console.error(`Error executing tool ${toolCall.function.name}:`, error);
                 this.debugToolCall('failed', {
