@@ -92,7 +92,7 @@ export async function requestCoreFeaturePersonaNames(
         const raw = await requestCoreFeatureModelText([
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt }
-        ], 220, 0.9, hooks);
+        ], 220, 1.0, hooks);
 
         const parsed = extractJsonObject<{ names?: unknown; name?: unknown }>(raw);
         const candidates = Array.isArray(parsed?.names)
@@ -170,7 +170,7 @@ export async function requestCoreFeatureNaturalFollowUp(
             const raw = await requestPersonalityModelText([
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userPrompt }
-            ], 220, 0.6, hooks);
+            ], 220, 1.0, hooks);
 
             const cleaned = raw
                 .trim()
@@ -224,7 +224,7 @@ export async function requestCoreFeatureConfidenceCalibration(
         const raw = await requestPersonalityModelText([
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt }
-        ], 150, 0.1, hooks);
+        ], 150, 1.0, hooks);
 
         const parsed = extractJsonObject<{ confidence?: unknown }>(raw);
         return typeof parsed?.confidence === 'number'

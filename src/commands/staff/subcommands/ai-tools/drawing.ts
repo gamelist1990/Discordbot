@@ -231,7 +231,7 @@ async function reviewRender(png: Buffer, intent: string, texts: string[], guildI
                         { type: 'image_url', image_url: { url: `data:image/png;base64,${reviewPng.toString('base64')}`, detail: 'auto' } },
                     ],
                 }],
-                temperature: 0.2,
+                temperature: 1.0,
                 max_tokens: 650,
                 chat_template_kwargs: { enable_thinking: false },
             }),

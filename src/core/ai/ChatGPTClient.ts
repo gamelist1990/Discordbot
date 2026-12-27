@@ -994,7 +994,7 @@ export class ChatGPTClient {
             model,
             input: stalled ? [...input, { role: 'system', content: AI_LOOP_FINALIZE_INSTRUCTION }] : input,
             ...(options?.level !== undefined ? { level: options.level } : {}),
-            temperature: options?.temperature ?? 0.7,
+            temperature: options?.temperature ?? 1.0,
             max_output_tokens: model === 'gemma4:12b-it-q4_K_M'
                 ? Math.max(options?.maxTokens ?? 2048, 512)
                 : options?.maxTokens ?? 1024,
@@ -1701,7 +1701,7 @@ export class ChatGPTClient {
             model,
             messages: stalled ? [...messages, { role: 'system', content: AI_LOOP_FINALIZE_INSTRUCTION }] : messages,
             ...(stream && options?.onPrefillProgress ? { return_progress: true } : {}),
-            temperature: options?.temperature ?? 0.7,
+            temperature: options?.temperature ?? 1.0,
             // gemma4:12b-it-q4_K_M は reasoning も出力トークンを消費するため、
             // 小さすぎる上限では最終 content が空になる。最低 512 を確保する。
             max_tokens: model === 'gemma4:12b-it-q4_K_M'

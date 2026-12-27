@@ -55,7 +55,7 @@ const visionDescribeHandler: ToolHandler = async (args, context?: VisionToolCont
                         ],
                     },
                 ],
-                temperature: 0.2,
+                temperature: 1.0,
                 // Leave room for reasoning plus a final user-visible answer.
                 max_tokens: 1200,
                 chat_template_kwargs: { enable_thinking: true },

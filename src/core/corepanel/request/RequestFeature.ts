@@ -592,7 +592,7 @@ export class RequestFeature implements CoreFeatureModule {
             const raw = await requestCoreFeatureModelText([
                 { role: 'system', content: '次の投稿が荒らし・スパム・違法・危険目的かを判定してください。JSONのみで {"safe": true/false} を返してください。' },
                 { role: 'user', content: `label=${label}\ntitle=${title}\nbody=${body}` }
-            ], 120, 0.1, { requestLabel: 'corepanel-request-safety' });
+            ], 120, 1.0, { requestLabel: 'corepanel-request-safety' });
             const parsed = JSON.parse(raw) as { safe?: unknown };
             return parsed.safe === true;
         } catch {
@@ -605,7 +605,7 @@ export class RequestFeature implements CoreFeatureModule {
             const raw = await requestCoreFeatureModelText([
                 { role: 'system', content: '次の会話を短く要約してください。箇条書き3点以内で返してください。' },
                 { role: 'user', content: `title=${item.title}\nlabel=${item.label}\nbody=${item.body}` }
-            ], 220, 0.3, { requestLabel: 'corepanel-request-conversation-summary' });
+            ], 220, 1.0, { requestLabel: 'corepanel-request-conversation-summary' });
             const text = raw.trim();
             if (text.length > 0) {
                 return text;

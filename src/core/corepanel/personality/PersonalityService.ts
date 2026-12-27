@@ -366,7 +366,7 @@ export class PersonalityService {
         const parsed = await this.requestEvaluation([
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt }
-        ], 900, 0.3, hooks);
+        ], 900, 1.0, hooks);
 
         if (userTurns < PERSONALITY_MIN_USER_TURNS) {
             return await this.buildContinuationResponse(parsed, latestUserAnswer, transcriptSummary, priorProfileContext, hooks);
@@ -492,7 +492,7 @@ export class PersonalityService {
         const parsed = await this.requestEvaluation([
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt }
-        ], 800, 0.2, hooks);
+        ], 800, 1.0, hooks);
         if (parsed && parsed.personality_key) {
             return {
                 ...parsed,

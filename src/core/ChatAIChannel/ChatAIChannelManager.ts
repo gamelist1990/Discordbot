@@ -453,7 +453,7 @@ export class ChatAIChannelManager {
                     strictModel: true,
                     fallbackOnLimitOnly: false,
                     reasoningEffort: 'none' as const,
-                    temperature: 0.75,
+                    temperature: 1.0,
                     maxTokens: 650,
                     ...(forceTextFileTools ? { forceToolSequence: ['create_text_file', 'upload_files'] } : {}),
                     requestLabel: 'chat-ai-channel',

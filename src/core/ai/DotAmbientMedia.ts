@@ -524,7 +524,7 @@ async function requestMediaDescription(parts: Array<Record<string, unknown>>, ti
             body: JSON.stringify({
                 model: mediaModel,
                 messages: [{ role: 'user', content: parts }],
-                temperature: 0.2,
+                temperature: 1.0,
                 max_tokens: maxTokens,
                 chat_template_kwargs: { enable_thinking: false },
             }),
