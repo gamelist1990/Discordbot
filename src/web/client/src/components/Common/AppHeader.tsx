@@ -96,6 +96,7 @@ const AppHeader: React.FC<AppHeaderProps> = ({ user: userProp, onLogout }) => {
   const primaryItems = useMemo<NavItem[]>(() => {
     const items: NavItem[] = [
       { label: "ホーム", path: "/" },
+      { label: "図書館", path: "/library" },
       { label: "ランキング", path: "/rank" },
       { label: "サーバー管理", path: "/settings" },
     ];

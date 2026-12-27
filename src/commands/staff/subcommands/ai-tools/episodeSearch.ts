@@ -5,6 +5,7 @@ import {
     loadGuildEpisodeStore,
     searchEpisodeRecords,
 } from '../../../../core/ai/GuildEpisodeMemory.js';
+import { isStaffReadAudience } from './channelSearch.js';
 
 
 /**
@@ -49,7 +50,9 @@ export const searchServerEpisodesHandler: ToolHandler = async (args, context) =>
     const to = dateArg(args?.to);
     const limit = Number.isFinite(args?.limit) ? Math.min(25, Math.max(1, Math.floor(args.limit))) : 10;
     const store = await loadGuildEpisodeStore(guildId);
-    const hits = searchEpisodeRecords(store.episodes, {
+    const records = isStaffReadAudience(interaction)
+        ? store.episodes.filter(episode => episode.channelId === interaction?.channelId) : store.episodes;
+    const hits = searchEpisodeRecords(records, {
         ...(query ? { query } : {}),
         ...(actor ? { actor } : {}),
         ...(from ? { from } : {}),
@@ -69,7 +72,7 @@ export const searchServerEpisodesHandler: ToolHandler = async (args, context) =>
     }));
     return JSON.stringify({
         episodes,
-        total_stored: store.episodes.length,
+        total_stored: records.length,
         backfill: {
             completed: Boolean(store.backfill.completedAt),
             ...(store.backfill.completedAt ? { completed_at: store.backfill.completedAt } : {}),

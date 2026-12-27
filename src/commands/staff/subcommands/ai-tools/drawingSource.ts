@@ -22,6 +22,10 @@ export function setDrawingSourceImage(context: object, url: string): boolean {
     return true;
 }
 
+export function clearDrawingSourceImage(context: object): void {
+    sources.delete(context);
+}
+
 export function hasDrawingSourceImage(context: object): boolean {
     return sources.has(context);
 }

@@ -5,7 +5,7 @@ const weatherDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'weather_lookup',
-        description: '指定地点の現在の天気概要を取得します。',
+        description: '指定された都市・地名の現在の天気・気温・湿度・風速を取得する。',
         parameters: {
             type: 'object',
             properties: {

@@ -18,6 +18,7 @@ import AntiCheatPage from "./pages/Staff/AntiCheat";
 import StaffAIPage from "./pages/Staff/StaffAI";
 import EpisodeLibraryPage from "./pages/Staff/EpisodeLibrary";
 import ServerBuilderPage from "./pages/Staff/ServerBuilder";
+import EmojiManagerPage from "./pages/Staff/EmojiManager";
 import AntiCheatSelector from "./pages/Staff/AntiCheatSelector";
 import CorePanelPage from "./pages/Staff/CorePanel";
 import OthelloPage from "./pages/Othello";
@@ -28,6 +29,7 @@ const MinecraftViewer = React.lazy(
 );
 import { useAuthGuard } from "./hooks/useAuthGuard";
 import HomePage from "./pages/Home";
+import LibraryPage from "./pages/Library/LibraryPage";
 import NotFoundPage from "./pages/NotFound";
 import ProfileSettings from "./pages/Profile/ProfileSettings";
 
@@ -68,6 +70,8 @@ const App: React.FC = () => {
       <main className="appMain" id="main-content" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library/:guildId" element={<LibraryPage />} />
           <Route path="/auth/result" element={<AuthResultPage />} />
           <Route path="/profile" element={<UserProfile />} />
           <Route path="/system-management" element={<SystemManagementPage />} />
@@ -155,6 +159,7 @@ const App: React.FC = () => {
             path="/staff/server-builder"
             element={<StaffGuard><ServerBuilderPage /></StaffGuard>}
           />
+          <Route path="/staff/emoji-manager" element={<StaffGuard><EmojiManagerPage /></StaffGuard>} />
           <Route
             path="/staff/anticheat"
             element={

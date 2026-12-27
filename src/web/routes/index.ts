@@ -15,3 +15,5 @@ export * from './staff/corepanel.js';
 export * from './staff/todo.js';
 export * from './staff/join-log.js';
 export * from './webauth.js';
+
+export * from './library.js';

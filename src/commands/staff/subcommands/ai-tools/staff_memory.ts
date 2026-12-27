@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { staffMemoryList } from '../../../../core/ai/StaffAIMemory.js';
 import { serverMemoAction } from './memo.js';
 
-export const staffMemoryToolScope = new AsyncLocalStorage<{ guildId: string; userId: string }>();
+export const staffMemoryToolScope = new AsyncLocalStorage<{ guildId: string; userId: string; channelId?: string }>();
 export const staffMemoryDefinition = {
     type: 'function' as const,
     function: {
@@ -27,7 +27,8 @@ export async function staffMemoryHandler(args: Record<string, unknown>, context?
         const scope = staffMemoryToolScope.getStore();
         if (!scope) return { error: 'このリクエストではメモリーの読み取り権限がありません' };
         const entries = (await staffMemoryList(scope.guildId))
-            .filter(item => item.kind === 'daily' && (typeof args.day !== 'string' || item.day === args.day)).slice(-5);
+            .filter(item => item.kind === 'daily' && (!scope.channelId || item.sourceChannelId === scope.channelId)
+                && (typeof args.day !== 'string' || item.day === args.day)).slice(-5);
         return entries.length ? entries.map(item => `${item.title}: ${item.content.slice(0,2500)}`).join('\n') : '記録されたメモリーはありません';
     }
     return { error: 'storeとactionを指定してください。dailyはrecall、server_memosはlist/search/get/create/update/delete。ユーザー別記憶は廃止されました。' };

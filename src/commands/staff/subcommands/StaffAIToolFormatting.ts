@@ -29,7 +29,29 @@ const LABELS: Record<string, string> = {
     search_channel_messages: '発言検索',
     search_server_episodes: '出来事検索',
     fetch_discord_message: 'メッセージ取得',
+    find_discord_channels: 'チャンネル検索',
+    read_staff_channel: '直近の発言を取得',
+    read_discord_channel_period: '期間内の発言を取得',
+    resolve_staff_post_target: '投稿先を確認',
+    read_staff_post_history: '投稿先の話題を確認',
+    draft_staff_discord_message: '投稿の下書きを準備',
+    choose_staff_post_input: '投稿の確認',
+    send_staff_discord_message: 'Discordへの投稿',
+    post_discord_message: 'Discordへの投稿',
+    ask_staff_question: '依頼者に確認',
+    delete_message: 'メッセージ削除',
+    timeout_member: 'タイムアウト',
+    get_punishment_score: '処罰スコアを確認',
+    reset_punishment_score: '処罰スコアをリセット',
+    delegate_task: 'サブタスク',
+    sandbox_exec: 'サンドボックス',
+    agent_md: '運用メモ',
+    load_skill: 'スキルを確認',
 };
+
+export function staffPublicToolLabel(name: string): string {
+    return Object.hasOwn(LABELS, name) ? LABELS[name] : 'ツール';
+}
 
 function safePreview(value: unknown): string {
     if (typeof value !== 'string') return '';

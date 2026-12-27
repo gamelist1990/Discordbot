@@ -1,4 +1,5 @@
 import { createSystemManagementRoutes } from './routes/system-management.js';
+import { createEmojiManagerRoutes } from './routes/staff/emojis.js';
 import { createStaffAIRoutes } from './routes/staff/ai.js';
 import { createServerBuilderRoutes } from './routes/staff/serverBuilder.js';
 // MaxListenersExceededWarning を非表示にする
@@ -22,6 +23,7 @@ import { SessionService } from './services/SessionService.js';
 import { ProfileService } from './services/ProfileService.js';
 import { createStatusRoutes, createSessionRoutes, createSettingsRoutes, createStaffRoutes, createAuthRoutes, createUserRoutes, createModRoutes, createRolePresetRoutes, createRankRoutes, createWebRankRoutes, createPublicRankRoutes, createGameRankingRoutes, createAntiCheatRoutes, createCorePanelRoutes, createTodoRoutes, createJoinLogRoutes, createWebAuthPageRoutes, createWebAuthApiRoutes } from './routes/index.js';
 import { createGuildRoutes } from './routes/guild.js';
+import { createLibraryRoutes } from './routes/library.js';
 import { createProfileController } from './controllers/ProfileController.js';
 import { setupWebSocketServer } from './routes/websocket.js';
 import { previewHandler } from './preview/PreviewController.js';
@@ -144,9 +146,11 @@ export class SettingsServer {
         this.app.use('/api', createStatusRoutes(this.botClient));
         this.app.use('/api', createSessionRoutes(sessions, this.botClient));
         this.app.use('/api', createSettingsRoutes(sessions, this.botClient));
+        this.app.use('/api/library', createLibraryRoutes(sessions, this.botClient));
         this.app.use('/api/staff', createStaffRoutes(sessions, this.botClient));
         this.app.use('/api/staff/ai', createStaffAIRoutes(sessions, this.botClient));
         this.app.use('/api/staff/server-builder', createServerBuilderRoutes(sessions, this.botClient));
+        this.app.use('/api/staff/emoji-manager', createEmojiManagerRoutes(sessions, this.botClient));
         this.app.use('/api/system-management', createSystemManagementRoutes(sessions));
         this.app.use('/api/staff', createRolePresetRoutes(sessions, this.botClient));
         this.app.use('/api/staff/rankmanager', createRankRoutes(sessions, this.botClient));

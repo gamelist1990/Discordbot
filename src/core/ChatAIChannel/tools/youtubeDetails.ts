@@ -6,7 +6,7 @@ const youtubeDetailsDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'youtube_details',
-        description: 'PEX Serverを使ってYouTube動画の公開メタデータ、チャプター、字幕を取得します。必要な場合は指定区間の静止画も抽出できます。',
+        description: 'YouTube動画のタイトル・投稿者・チャプター・字幕を取得する。動画内の画面確認や静止画送信が必要な場合のみ capture で区間フレームを抽出し、Discordへ送るには続けて upload_image を呼ぶ。',
         parameters: {
             type: 'object',
             properties: {

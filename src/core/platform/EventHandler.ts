@@ -352,15 +352,75 @@ export class EventHandler {
                 Logger.debug('Failed to handle AntiCheat on messageCreate:', error);
             }
 
-            if (!message.webhookId && message.content.trim()) {
+            if (message.reference?.messageId) {
+                try {
+                    const { routeStaffAIReply } = await import('../ai/StaffAIReplyIngress.js');
+                    if(await routeStaffAIReply(message))return;
+                } catch(error) {
+                    Logger.debug('Failed to route Staff AI reply:',error);
+                    return;
+                }
+            }
+            const hasRichMedia = message.attachments.size > 0 || message.stickers.size > 0 || message.embeds.length > 0;
+            if (!message.webhookId && (message.content.trim() || hasRichMedia)) {
                 try {
                     const { recordGuildConversation } = await import('../ai/StaffAIMemory.js');
+                    const imageUrls: string[] = [];
+                    const attachmentNames: string[] = [];
+                    for (const att of message.attachments.values()) {
+                        const ct = (att.contentType || '').toLowerCase();
+                        const name = att.name || '';
+                        const isImg = ct.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name);
+                        if (isImg && att.url && imageUrls.length < 3) {
+                            imageUrls.push(att.url);
+                        } else if (name && attachmentNames.length < 4) {
+                            attachmentNames.push(name.slice(0, 80));
+                        }
+                    }
+                    const embedSummaries: string[] = [];
+                    for (const emb of message.embeds) {
+                        const parts = [emb.title, emb.description].filter(Boolean).map(v => String(v).replace(/\s+/g, ' ').trim());
+                        if (parts.length && embedSummaries.length < 3) {
+                            embedSummaries.push(parts.join(' - ').slice(0, 140));
+                        }
+                        if (imageUrls.length < 3) {
+                            const embImg = emb.image?.url || emb.thumbnail?.url;
+                            if (embImg && !imageUrls.includes(embImg)) imageUrls.push(embImg);
+                        }
+                    }
+                    const stickers = [...message.stickers.values()].map(st => st.name).filter(Boolean).slice(0, 3);
+                    let replyTo: { userId?: string; userHandle?: string; userName: string; snippet: string } | undefined;
+                    const refId = message.reference?.messageId;
+                    if (refId && 'messages' in message.channel) {
+                        const refMsg = message.channel.messages.cache.get(refId);
+                        if (refMsg) {
+                            const refUser = refMsg.member?.displayName || refMsg.author?.globalName || refMsg.author?.username || '不明';
+                            const refText = (refMsg.content || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+                                || (refMsg.attachments.size > 0 ? '[添付ファイル]' : '');
+                            if (refText) {
+                                replyTo = {
+                                    userId: refMsg.author?.id,
+                                    userHandle: refMsg.author?.username,
+                                    userName: refUser,
+                                    snippet: refText,
+                                };
+                            }
+                        }
+                    }
                     await recordGuildConversation(message.guild.id, {
+                        messageId: message.id,
                         userId: message.author.id,
+                        userHandle: message.author.username,
                         userName: message.member?.displayName || message.author.globalName || message.author.username,
-                        timestamp: message.createdTimestamp, content: message.content,
+                        timestamp: message.createdTimestamp,
+                        content: message.content,
                         channelId: message.channelId,
                         channelName: 'name' in message.channel ? message.channel.name ?? undefined : undefined,
+                        ...(imageUrls.length ? { imageUrls } : {}),
+                        ...(attachmentNames.length ? { attachmentNames } : {}),
+                        ...(embedSummaries.length ? { embedSummaries } : {}),
+                        ...(stickers.length ? { stickers } : {}),
+                        ...(replyTo ? { replyTo } : {}),
                     });
                 } catch (error) {
                     Logger.debug('Failed to record conversation memory:', error);

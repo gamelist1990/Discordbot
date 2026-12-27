@@ -43,6 +43,31 @@ export const sandboxExecDefinition: OpenAITool = {
     },
 };
 
+export const sandboxSmokeDefinition: OpenAITool = {
+    type: 'function',
+    function: {
+        name: sandboxExecDefinition.function.name,
+        description: '承認済みのサンドボックス動作確認。固定の文字列を出力する。引数は指定しない。',
+        parameters: {type: 'object', properties: {}, additionalProperties: false},
+    },
+};
+
+const SMOKE_TEXT = 'staff-sandbox-ok';
+
+/** Return only fields needed to report the result of the fixed, offline check. */
+export async function runStaffSandboxSmoke(guildId: string) {
+    try {
+        const result = await runInSandbox({guildId, command: `printf '%s\\n' '${SMOKE_TEXT}'`, network: 'none', timeoutSec: 5});
+        const runner = result.runner === 'bwrap' ? 'bwrap' : 'plain（制限実行・名前空間による隔離なし）';
+        if (result.timedOut) return {ok: false, body: `サンドボックスの動作確認は時間切れになりました。実行環境は ${runner} です。`};
+        if (result.exitCode !== 0 || result.stdoutTruncated || result.stdout !== `${SMOKE_TEXT}\n`)
+            return {ok: false, body: `サンドボックスの動作確認で期待した出力を確認できませんでした。実行環境は ${runner}、終了コードは ${result.exitCode ?? '不明'} です。`};
+        return {ok: true, body: `動作確認の出力は \`${SMOKE_TEXT}\`、終了コードは 0 でした。実行環境は ${runner} です。`};
+    } catch {
+        return {ok: false, body: 'サンドボックスの動作確認を実行できませんでした。'};
+    }
+}
+
 function readGuildId(context: unknown): string | null {
     const interaction = context as ChatInputCommandInteraction | undefined;
     const guildId = interaction?.guildId ?? interaction?.guild?.id;

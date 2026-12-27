@@ -2,6 +2,7 @@
 import { database } from '../persistence/Database.js';
 import { Logger } from '../../utils/Logger.js';
 import { dotStatusStats, type DotStatusSnapshot } from './DotStatusStats.js';
+import { a8StatusChannel, A8_LOG_GUILD, A8_STATUS_POLL_MS, pollA8InferenceStatus } from './A8InferenceStatus.js';
 import { buildDotStatusEmbed, DOT_STATUS_SPINNER, type DotStatusEmbed } from './DotStatusEmbed.js';
 
 /**
@@ -53,6 +54,7 @@ interface GuildDashboardState {
     lastPayload: string | null;
     lastEditAt: number;
     lastGenerating: boolean | null;
+    lastTotalsKey: string | null;
     broken: boolean;
     failureLogged: boolean;
     settingsWarned: boolean;
@@ -68,6 +70,7 @@ function newState(): GuildDashboardState {
         lastPayload: null,
         lastEditAt: 0,
         lastGenerating: null,
+        lastTotalsKey: null,
         broken: false,
         failureLogged: false,
         settingsWarned: false,
@@ -97,8 +100,8 @@ function isTextChannel(channel: unknown): channel is DashboardChannel {
         && typeof (channel as DashboardChannel).messages?.edit === 'function';
 }
 
-function dashboardStateKey(guildId: string): string {
-    return `Guild/${guildId}/dot-status-dashboard`;
+function dashboardStateKey(guildId: string, a8: boolean): string {
+    return `Guild/${guildId}/${a8 ? 'a8-inference-dashboard' : 'dot-status-dashboard'}`;
 }
 
 export class DotStatusDashboard {
@@ -112,6 +115,8 @@ export class DotStatusDashboard {
     constructor(
         private client: DashboardClientLike,
         private readonly stats: typeof dotStatusStats = dotStatusStats,
+        private readonly a8 = false,
+        private readonly pollA8 = pollA8InferenceStatus,
     ) {}
 
     setClient(client: DashboardClientLike): void {
@@ -120,11 +125,11 @@ export class DotStatusDashboard {
 
     start(): void {
         if (this.timer) return;
-        void this.stats.initialize();
+        if (!this.a8) void this.stats.initialize();
         void this.tick();
-        this.timer = setInterval(() => { void this.tick(); }, DOT_STATUS_TICK_MS);
+        this.timer = setInterval(() => { void this.tick(); }, this.a8 ? A8_STATUS_POLL_MS : DOT_STATUS_TICK_MS);
         this.timer.unref?.();
-        Logger.info('[DotStatus] ダッシュボードを開始しました');
+        Logger.info(this.a8 ? '[DotStatus] A8推論ダッシュボードを開始しました' : '[DotStatus] ダッシュボードを開始しました');
     }
 
     stop(): void {
@@ -137,14 +142,28 @@ export class DotStatusDashboard {
         if (this.ticking) return;
         this.ticking = true;
         try {
+            if (this.a8) {
+                // Only the owner-approved PEX guild receives shared hardware data.
+                const guild = this.client.guilds.cache.get(A8_LOG_GUILD);
+                if (guild) {
+                    const sample = await this.pollA8(now);
+                    await this.updateGuild(guild,sample.embed,JSON.stringify(sample.embed),
+                        sample.active,sample.key,now);
+                }
+                return;
+            }
             const snapshot = this.stats.snapshot(now);
-            const embed = buildDotStatusEmbed(snapshot, { spinnerFrame: this.spinnerFrame });
-            this.spinnerFrame = (this.spinnerFrame + 1) % DOT_STATUS_SPINNER.length;
-            const serialized = JSON.stringify(embed);
-            await Promise.all([...this.client.guilds.cache.values()].map(guild =>
-                this.updateGuild(guild, embed, serialized, snapshot, now).catch(error => {
-                    Logger.debug('[DotStatus] guild update failed:', error);
-                })));
+            const frame=this.spinnerFrame;
+            this.spinnerFrame=(this.spinnerFrame+1)%DOT_STATUS_SPINNER.length;
+            await Promise.all([...this.client.guilds.cache.values()].map(guild=>{
+                const scoped=this.stats.snapshot(now,undefined,guild.id);
+                const embed=buildDotStatusEmbed(scoped,{spinnerFrame:frame,omitTarget:true});
+                const total=scoped.totals;
+                const totalsKey=[total.generations,total.promptTokens,total.completionTokens].join(':');
+                return this.updateGuild(guild,embed,JSON.stringify(embed),scoped.active!==null,totalsKey,now).catch(error=>{
+                    Logger.debug('[DotStatus] guild update failed:',error);
+                });
+            }));
             this.updatePresence(snapshot, now);
         } catch (error) {
             Logger.debug('[DotStatus] tick failed:', error);
@@ -166,7 +185,7 @@ export class DotStatusDashboard {
         if (state.loaded) return;
         state.loaded = true;
         try {
-            const stored = await database.get<StoredDashboard>(guildId, dashboardStateKey(guildId), null);
+            const stored = await database.get<StoredDashboard>(guildId, dashboardStateKey(guildId, this.a8), null);
             if (stored && stored.version === DASHBOARD_STATE_VERSION
                 && typeof stored.channelId === 'string' && typeof stored.messageId === 'string') {
                 state.channelId = stored.channelId;
@@ -179,9 +198,9 @@ export class DotStatusDashboard {
 
     private async channelOf(guildId: string, state: GuildDashboardState): Promise<string | null> {
         try {
-            const settings = await database.get<{ dotStatusChannelId?: unknown }>(
+            const settings = await database.get<{ dotStatusChannelId?: unknown; logChannelId?: unknown; a8StatusChannelId?: unknown }>(
                 guildId, `Guild/${guildId}/anticheat`, null);
-            const value = settings?.dotStatusChannelId;
+            const value = this.a8 ? a8StatusChannel(settings) : settings?.dotStatusChannelId;
             return typeof value === 'string' && value.trim() ? value.trim() : null;
         } catch (error) {
             if (!state.settingsWarned) {
@@ -196,13 +215,24 @@ export class DotStatusDashboard {
         guild: DashboardGuild,
         embed: DotStatusEmbed,
         serialized: string,
-        snapshot: DotStatusSnapshot,
+        generating: boolean,
+        totalsKey: string,
         now: number,
     ): Promise<void> {
         const state = this.stateOf(guild.id);
         await this.loadStoredState(guild.id, state);
 
         const channelId = await this.channelOf(guild.id, state);
+        if (this.a8 && state.channelId && state.messageId && state.channelId !== channelId) {
+            // Retire the old card so it cannot be mistaken for current telemetry.
+            const previous = state.messageId;
+            const old = guild.channels.cache.get(state.channelId) ?? await guild.channels.fetch(state.channelId).catch(() => null);
+            if (isTextChannel(old)) await old.messages.edit(previous,{
+                embeds:[{title:'A8 · AI推論ステータス',description:'このチャンネルでの表示は終了しました。',color:0x747f8d}],
+                allowedMentions:{parse:[]},
+            }).catch(()=>{});
+            await database.set(guild.id,dashboardStateKey(guild.id,true),null).catch(()=>{});
+        }
         if (!channelId) {
             // 設定が外れたら、次に設定されたチャンネルへ新規投稿できるよう状態を戻す。
             state.channelId = null;
@@ -210,6 +240,7 @@ export class DotStatusDashboard {
             state.lastPayload = null;
             state.lastEditAt = 0;
             state.lastGenerating = null;
+            state.lastTotalsKey = null;
             state.broken = false;
             state.failureLogged = false;
             state.repostAttempts = 0;
@@ -222,14 +253,14 @@ export class DotStatusDashboard {
             state.lastPayload = null;
             state.lastEditAt = 0;
             state.lastGenerating = null;
+            state.lastTotalsKey = null;
             state.broken = false;
             state.failureLogged = false;
             state.repostAttempts = 0;
         }
         if (state.broken) return;
 
-        const generating = snapshot.active !== null;
-        const stateChanged = state.lastGenerating !== generating;
+        const stateChanged=state.lastGenerating!==generating||state.lastTotalsKey!==totalsKey;
         const elapsed = now - state.lastEditAt;
         if (generating) {
             if (elapsed < DOT_STATUS_MIN_EDIT_MS && !stateChanged) return;
@@ -257,6 +288,7 @@ export class DotStatusDashboard {
         state.lastPayload = serialized;
         state.lastEditAt = now;
         state.lastGenerating = generating;
+        state.lastTotalsKey = totalsKey;
     }
 
     private async post(
@@ -322,7 +354,7 @@ export class DotStatusDashboard {
             updatedAt: new Date(now).toISOString(),
         };
         try {
-            await database.set(guildId, dashboardStateKey(guildId), stored);
+            await database.set(guildId, dashboardStateKey(guildId, this.a8), stored);
         } catch (error) {
             Logger.debug('[DotStatus] メッセージIDの保存に失敗:', error);
         }
@@ -345,13 +377,14 @@ export class DotStatusDashboard {
     private updatePresence(snapshot: DotStatusSnapshot, now: number): void {
         const user = this.client.user;
         if (!user || typeof user.setPresence !== 'function') return;
-        const key = snapshot.active ? 'generating' : 'idle';
+        const key = snapshot.active?.phase ?? (snapshot.active ? 'generating' : 'idle');
         if (key === this.lastPresenceKey) return;
         if (now - this.lastPresenceAt < DOT_STATUS_PRESENCE_THROTTLE_MS) return;
-        const text = snapshot.active
-            ? `生成中${snapshot.active.decodeChunksPerSecond !== null
+        const text = key==='reading'?'会話を読んでいます · Dot'
+            : key==='thinking'?'返信を考えています · Dot'
+            : snapshot.active ? `生成中${snapshot.active.decodeChunksPerSecond !== null
                 ? ` · ${Math.round(snapshot.active.decodeChunksPerSecond)} チャンク/秒` : ''}`
-            : '待機中 · Ciel';
+            : '待機中 · Dot';
         try {
             user.setPresence({ activities: [{ name: text, type: 3 }], status: 'online' });
             this.lastPresenceKey = key;
@@ -368,8 +401,12 @@ export const dotStatusDashboard = new DotStatusDashboard(
     { guilds: { cache: new Map() } },
 );
 
+export const a8InferenceDashboard = new DotStatusDashboard({ guilds: { cache: new Map() } }, dotStatusStats, true);
+
 /** Bot クライアントを注入してダッシュボードを起動する。 */
 export function startDotStatusDashboard(client: DashboardClientLike): void {
     dotStatusDashboard.setClient(client);
     dotStatusDashboard.start();
+    a8InferenceDashboard.setClient(client);
+    a8InferenceDashboard.start();
 }

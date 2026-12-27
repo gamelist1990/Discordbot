@@ -41,7 +41,7 @@ export interface OpenAIChatCompletionRequest {
     stop?: string | string[];
     max_tokens?: number;
     /** OpenAI-compatible thinking effort; PolyStrata accepts medium for Ornith. */
-    reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high';
+    reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
     presence_penalty?: number;
     frequency_penalty?: number;
     logit_bias?: { [key: string]: number };

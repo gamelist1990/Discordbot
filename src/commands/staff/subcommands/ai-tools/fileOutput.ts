@@ -1,3 +1,4 @@
+import { reviewPublicAnswer } from '../../../../core/ai/PublicAnswerWriter.js';
 import { createHash } from 'node:crypto';
 import { stripToolProtocolText } from '../../../../core/ai/ToolProtocolTextFilter.js';
 import { AttachmentBuilder, type ChatInputCommandInteraction, type Message } from 'discord.js';
@@ -58,7 +59,12 @@ export const staffOutputFileHandler: ToolHandler = async (args, context) => {
     // Keep uncertain/failed outcomes too: blindly retrying can duplicate a message
     // which Discord accepted before a network error or missing attachment metadata.
     const upload = Promise.resolve(existing?.promise).then(async () => {
+        let dispatched=false;
         try {
+            // File bytes are model output too. Review without rewriting code/data.
+            await reviewPublicAnswer({request:interaction.options.getString('prompt')??'依頼されたファイルを出力'},
+                JSON.stringify({filename,content}),{signal:AbortSignal.timeout(60_000),
+                    usageContext:{guildId:interaction.guildId??undefined,purpose:'staff-ai-file-public'}});
             // Use the existing deferred slash interaction, without saving the file to global disk.
             const previous = state.messages.get(filename);
             if (!previous && state.uncertain.has(filename)) return 'FILE_ERROR: 先の送信状態が不明なため同名ファイルを自動再送しません。Discord上の送信状態を確認してください。';
@@ -67,6 +73,7 @@ export const staffOutputFileHandler: ToolHandler = async (args, context) => {
                 files: [new AttachmentBuilder(bytes, { name: filename })],
                 allowedMentions: { parse: [] as [] },
             };
+            dispatched=true;
             const reply = previous
                 ? await previous.edit({ ...payload, attachments: [] })
                 : await interaction.followUp(payload);
@@ -79,7 +86,7 @@ export const staffOutputFileHandler: ToolHandler = async (args, context) => {
             state.uploaded.set(filename, file);
             return 'FILE_UPLOADED: ' + JSON.stringify(file);
         } catch (error) {
-            if (!state.messages.has(filename)) state.uncertain.add(filename);
+            if (dispatched && !state.messages.has(filename)) state.uncertain.add(filename);
             return 'FILE_ERROR: Discordへのアップロードが失敗しました: ' + (error instanceof Error ? error.message : 'unknown').slice(0, 160);
         }
     });

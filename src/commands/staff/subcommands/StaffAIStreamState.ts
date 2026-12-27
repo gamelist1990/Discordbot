@@ -1,14 +1,13 @@
-import { describeStaffTool } from './StaffAIToolFormatting.js';
-import { escapeMarkdown } from 'discord.js';
+import type { ResponseModel } from '../../../core/ai/ResponseModel.js';
+import { staffPublicToolLabel } from './StaffAIToolFormatting.js';
 import { renderStaffAnsiStatus } from './StaffAIAnsiStatus.js';
 import type { OpenAIChatCompletionChunk } from '../../../types/openai.js';
 import type { ToolExecutionStep, ToolCallStreamDelta, ResponseApiStreamDelta, PrefillTiming } from '../../../core/ai/ChatGPTClient.js';
-import type { APIEmbed } from 'discord.js';
+import type { APIEmbed, InteractionEditReplyOptions } from 'discord.js';
 import { stripDiscordStreamMetadata } from '../../../core/ai/AIConversationHistory.js';
-import { ToolProtocolTextFilter } from '../../../core/ai/ToolProtocolTextFilter.js';
 import { formatDiscordResponse, clipDiscordResponse } from '../../../core/ai/DiscordResponseFormatting.js';
 import type { StaffAIProgressDetails } from './StaffAIProgressPanel.js';
-import { staffVisibleAnswer } from './StaffAIAnswerIntegrity.js';
+import type { StaffOutcome, StaffPhase } from './StaffAITurn.js';
 
 type StaffAIReply = { content: string; embeds: APIEmbed[]; allowedMentions: {parse: []};
     files?: Array<{attachment: Buffer; name: string}> };
@@ -29,7 +28,6 @@ type ToolPreview = {
 };
 
 const DISCORD_LIMIT = 2000;
-const THINKING_PREVIEW_LIMIT = 200;
 
 /**
  * Prefill waiting display. Backends that report real per-token progress (Strata's
@@ -67,30 +65,23 @@ type PrefillStep = {
 type ThinkingPreview = {
     number: number;
     characters: number;
-    text: string;
     finished: boolean;
-    protocol: ToolProtocolTextFilter;
 };
 type Activity = {kind: 'thinking'; thinking: ThinkingPreview} | {kind: 'tool'; tool: ToolPreview};
 
-function escapeMarkdownTail(value: string, maxLength: number): { text: string; trimmed: boolean } {
-    const characters = Array.from(value);
-    let start = 0;
-    let text = escapeMarkdown(value);
-    while (text.length > maxLength && start < characters.length) {
-        start = Math.min(characters.length, start + Math.max(1, text.length - maxLength));
-        text = escapeMarkdown(characters.slice(start).join(''));
-    }
-    return { text, trimmed: start > 0 };
-}
-
 export class StaffAIStreamState {
-    constructor(private readonly ansiColors = true, private readonly nativeCards = false) {}
+    constructor(private readonly ansiColors = true, private readonly nativeCards = false,
+        private readonly measuredTimingOnly = false, private readonly modelName = 'Staff AI') {}
+
+    private responseModel?: ResponseModel;
+
+    public noteResponseModel(model: ResponseModel): void {
+        this.responseModel = model;
+    }
 
     public content = '';
     private hasReasoning = false;
     private reasoningCharacters = 0;
-    private thinkingPreview = '';
     private currentThinking?: ThinkingPreview;
     private thinkingPhases = 0;
     private activities: Activity[] = [];
@@ -108,17 +99,35 @@ export class StaffAIStreamState {
     private prefillSteps = new Map<number, PrefillStep>();
 
     private drafting = false;
+    private readonly startedAt = Date.now();
 
     public noteBufferedAnswer(): void {
         this.drafting = true;
         this.prefill = null;
+        this.finishThinkingPhase();
+    }
+
+    /** Live preview of the buffered answer while the round is still streaming. */
+    public previewAnswer(text: string): void {
+        if (!text) return;
+        if (!this.streamingFrom) this.streamingFrom = Date.now();
+        this.prefill = null;
+        this.finishThinkingPhase();
+        this.content = text;
+        this.drafting = true;
     }
 
     get thinkingPhaseCount(): number { return this.thinkingPhases; }
 
+    private finishThinkingPhase():void {
+        if (this.currentThinking) {
+            this.currentThinking.finished=true;
+        }
+        this.currentThinking=undefined;
+    }
+
     private addTool(tool: ToolPreview): void {
-        if (this.currentThinking) this.currentThinking.finished = true;
-        this.currentThinking = undefined;
+        this.finishThinkingPhase();
         this.tools.push(tool);
         this.activities.push({kind: 'tool', tool});
     }
@@ -128,16 +137,10 @@ export class StaffAIStreamState {
         this.hasReasoning = true;
         this.reasoningCharacters += text.length;
         const thinking = this.currentThinking ??= {
-            number: ++this.thinkingPhases, characters: 0, text: '', finished: false,
-            protocol: new ToolProtocolTextFilter(),
+            number: ++this.thinkingPhases, characters: 0, finished: false,
         };
         if (thinking.characters === 0) this.activities.push({kind: 'thinking', thinking});
         thinking.characters += text.length;
-        // Each model turn has its own rolling preview, after the preceding tools.
-        thinking.text = Array.from(thinking.text + thinking.protocol.push(text))
-            .slice(-THINKING_PREVIEW_LIMIT)
-            .join('');
-        this.thinkingPreview = thinking.text;
     }
 
     consume(chunk: OpenAIChatCompletionChunk): void {
@@ -164,7 +167,7 @@ export class StaffAIStreamState {
         }
         const reasoning = delta?.reasoning_content || delta?.reasoning || '';
         this.appendThinking(reasoning);
-        if (delta?.content) this.content += delta.content;
+        if (delta?.content) { this.finishThinkingPhase(); this.content += delta.content; }
         for (const entry of delta?.tool_calls ?? []) {
             const id = entry.id || '';
             let tool = id ? this.tools.find(item => item.id === id) : undefined;
@@ -197,7 +200,9 @@ export class StaffAIStreamState {
         if (delta.type === 'text') {
             if (delta.text) {
                 if (!this.streamingFrom) this.streamingFrom = Date.now();
-                this.content += delta.text;
+                this.finishThinkingPhase();
+                if (this.content && delta.text.startsWith(this.content)) this.content = delta.text;
+                else this.content += delta.text;
             }
             return;
         }
@@ -218,7 +223,7 @@ export class StaffAIStreamState {
             const count = delta.predictedTokens && delta.predictedTokens > 0 ? delta.predictedTokens : 1;
             this.timedOutputTokens += count;
             this.timedOutputSeconds += count / delta.predictedPerSecond;
-        } else if (this.streamingFrom && (delta.outputTokens || 0) > 0) {
+        } else if (!this.measuredTimingOnly && this.streamingFrom && (delta.outputTokens || 0) > 0) {
             // Approximate when native llama timings are absent.
             this.timedOutputTokens += delta.outputTokens!;
             this.timedOutputSeconds += Math.max(0.001, (Date.now() - this.streamingFrom) / 1000);
@@ -292,7 +297,7 @@ export class StaffAIStreamState {
     }
 
     /** Discord's standard markdown: no embeds or raw tool JSON. */
-    render(isComplete = false, answer = this.content): string {
+    render(isComplete = false, answer = ''): string {
         const speed = this.timedOutputSeconds > 0
             ? (this.timedOutputTokens / this.timedOutputSeconds).toFixed(1) : '—';
         const footer = isComplete
@@ -300,8 +305,7 @@ export class StaffAIStreamState {
             : '-# ▌ 生成中…';
         const latest = this.tools.slice(-2);
         const statusLines = latest.map(tool => {
-            const info = describeStaffTool(tool);
-            return `-# ${info.name} — ${info.value}`;
+            return `-# ${staffPublicToolLabel(tool.name)} — ${tool.phase}`;
         });
         const prefillLine = !isComplete ? this.prefillProgressLine(Date.now()) : null;
         const prefillHistory = this.prefillHistoryLines(isComplete);
@@ -325,7 +329,7 @@ export class StaffAIStreamState {
         // Optional ANSI decoration for desktop Discord. Plain Markdown above it
         // stays readable on mobile and other clients without ANSI rendering.
         const ansi = this.ansiColors
-            ? renderStaffAnsiStatus(latest, isComplete
+            ? renderStaffAnsiStatus(latest.map(tool=>({...tool,arguments:'',resultSummary:undefined,name:staffPublicToolLabel(tool.name)})), isComplete
                 ? this.hasReasoning ? { active: false, characters: this.reasoningCharacters } : undefined
                 : this.hasReasoning
                     ? { active: true, characters: this.reasoningCharacters }
@@ -333,21 +337,10 @@ export class StaffAIStreamState {
             : '';
         const status = activity + ansi;
         const statusText = status.trim();
-        const thinkingText = this.thinkingPreview.replace(/\s+/g, ' ').trim();
-        const escapedThinking = escapeMarkdownTail(
-            thinkingText,
-            Math.max(0, DISCORD_LIMIT - statusText.length - footer.length - 5),
-        );
-        const previewWasTrimmed = this.reasoningCharacters > this.thinkingPreview.length || escapedThinking.trimmed;
-        const quotedThinking = showThinking && escapedThinking.text
-            ? `> ${previewWasTrimmed ? '…' : ''}${escapedThinking.text}`
-            : '';
-        const prefix = showThinking
-            ? [statusText, quotedThinking].filter(Boolean).join('\n')
-            : '';
+        const prefix=showThinking?statusText:'';
         // Keep token usage at the very bottom, after optional tool progress.
         const suffix = (showThinking ? '' : status) + '\n' + footer;
-        const response = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer))) || (
+        const response = formatDiscordResponse(stripDiscordStreamMetadata(answer)) || (
             showThinking ? '' : isComplete ? '（応答なし）' : this.drafting ? '回答を生成中…' : this.tools.length ? '処理中…' : '考え中…'
         );
         const separatorLength = showThinking && prefix && response ? 1 : 0;
@@ -364,6 +357,7 @@ export class StaffAIStreamState {
     /** Request sent; until real telemetry arrives, only the actual wait is shown. */
     public notePrefillStart(_estimatedTokens: number, round = 0, now = Date.now()): void {
         this.drafting = false;
+        this.finishThinkingPhase();
         this.prefill = { round, startedAt: now };
         this.prefillSteps.set(round, this.prefill);
     }
@@ -462,10 +456,78 @@ export class StaffAIStreamState {
         }
     }
 
-    renderDiscord(isComplete = false, answer = this.content): StaffAIReply {
+    /** Staff turn presentation. Neither reasoning, arguments, nor tool-result text are UI data. */
+    renderRun(phase: StaffPhase, body: string, outcome?: StaffOutcome): {
+        content: string; plainContent: string; embeds: APIEmbed[]; files?: InteractionEditReplyOptions['files'];
+    } {
+        const terminal = phase === 'final' || phase === 'error';
+        const now = Date.now();
+        const frame = ['◐','◓','◑','◒'][Math.floor(now / 1200) % 4];
+        const elapsed = Math.max(0, Math.floor((now - this.startedAt) / 1000));
+        const clock = [Math.floor(elapsed / 60), elapsed % 60].map(n => String(n).padStart(2, '0')).join(':');
+        const active = this.tools.filter(tool => tool.phase === '準備中' || tool.phase === '実行中');
+        const completed = this.tools.filter(tool => tool.phase === '完了').length;
+        const failed = this.tools.filter(tool => tool.phase === '失敗').length;
+        const prefill = terminal ? null : this.prefillProgressLine(now);
+        const thinking = this.currentThinking;
+        const state = phase === 'error' ? '処理終了 · 未完了'
+            : terminal ? '完了'
+            : prefill || this.prefill ? 'Context · 入力を処理中'
+            : active.some(tool => tool.phase === '実行中') ? 'Running · ツール実行中'
+            : active.length ? 'Calling · ツール呼び出しを生成中'
+            : thinking ? 'Thinking · 推論中'
+            : phase === 'draft' || this.drafting ? 'Responding · 回答を生成中'
+            : 'Preparing · 次の処理を準備中';
+        const statusIcon = phase === 'error' ? '⚠' : terminal ? '✓' : frame;
+        const description = [
+            '**' + statusIcon + ' ' + state + '**　' + clock,
+            !terminal && thinking && !prefill ? '回答や次に使うツールを検討中' : '',
+            prefill ?? '',
+        ].filter(Boolean).join('\n');
+        const fields: NonNullable<APIEmbed['fields']> = [];
+        const visible = this.tools.filter(tool => active.includes(tool) || this.tools.slice(-6).includes(tool)).slice(-7);
+        if (visible.length) {
+            const rows = visible.map(tool => {
+                const icon = tool.phase === '完了' ? '✓' : tool.phase === '失敗' ? '×' : frame;
+                const duration = tool.startedAt === undefined ? '' : ' · ' + Math.max(0, ((tool.endedAt ?? now) - tool.startedAt) / 1000).toFixed(1) + 's';
+                const detail = tool.phase === '実行中' ? '実行中' : tool.phase === '準備中' ? '実行待ち' : '';
+                return icon + ' **' + staffPublicToolLabel(tool.name) + '**' + duration + (detail ? '\n　' + detail : '');
+            });
+            const hidden = this.tools.length - visible.length;
+            if (hidden > 0) rows.unshift('… 以前の操作 ' + hidden + '件');
+            fields.push({name:'Activity · ' + completed + ' 完了 / ' + failed + ' 失敗',value:rows.join('\n').slice(0,1024)});
+        }
+        const sourceLine = outcome?.kind === 'observation' ? outcome.sources.slice(0, 3)
+            .map((url, index) => '[元の発言 ' + (index+1) + '](<' + url + '>)').join(' · ') : '';
+        if (sourceLine) fields.push({name:'出典',value:sourceLine});
+        const telemetry = [
+            (this.responseModel?.state === 'verified' || this.responseModel?.state === 'alias'
+                ? this.responseModel.reported
+                : (this.responseModel?.requested ?? this.modelName) + '（要求）').slice(0,100),
+            this.usageReceived ? '累計 ' + this.promptTokens.toLocaleString() + ' in / ' + this.completionTokens.toLocaleString() + ' out' : '',
+            this.cacheAvailable ? 'Cache ' + this.cacheTokens.toLocaleString() + ' tok' : '',
+            this.timedOutputSeconds > 0 ? (this.timedOutputTokens / this.timedOutputSeconds).toFixed(1) + ' tok/s' : '',
+        ].filter(Boolean).join(' · ');
+        const full = terminal || phase === 'draft'
+            ? formatDiscordResponse(stripDiscordStreamMetadata(body)) : '';
+        const plainStatus = ['Staff Agent · ' + state + ' · ' + clock,
+            ...fields.map(field => field.name + '\n' + field.value),telemetry].join('\n').slice(0,1600);
+        const useFile = terminal && full.length + plainStatus.length + 2 > DISCORD_LIMIT;
+        const overflow = useFile ? '\n全文は添付の回答ファイルをご覧ください。' : '';
+        const text = (max: number) => full ? clipDiscordResponse(full, Math.max(0,max-overflow.length)) + overflow : '';
+        const plainContent = [text(DISCORD_LIMIT-plainStatus.length-2),plainStatus].filter(Boolean).join('\n\n');
+        return {
+            content:text(DISCORD_LIMIT),plainContent,
+            embeds:[{title:'Staff Agent',color:phase==='error'?0xF59E0B:terminal?0x3BA55D:0x5865F2,
+                description,fields,footer:{text:telemetry}}],
+            ...(useFile?{files:[{attachment:Buffer.from(full,'utf8'),name:'ai-response.txt'}]}:{}),
+        };
+    }
+
+    renderDiscord(isComplete = false, answer = ''): StaffAIReply {
         if (this.nativeCards) return this.renderNativeDiscord(isComplete, answer);
         const content = this.render(isComplete, answer);
-        const full = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer)));
+        const full = formatDiscordResponse(stripDiscordStreamMetadata(answer));
         return {
             content,
             embeds: [] as [],
@@ -488,7 +550,7 @@ export class StaffAIStreamState {
     }
 
     private toolField(tool: ToolPreview, now: number, isComplete: boolean) {
-        const info = describeStaffTool(tool);
+        const info = {name:staffPublicToolLabel(tool.name),value:tool.phase};
         const detail = tool.phase === '準備中'
             ? isComplete ? '呼び出し未実行' : tool.argumentsComplete ? '引数の生成完了・実行待ち'
                 : `引数を生成中（${tool.argumentCharacters ?? tool.arguments.length}文字）`
@@ -519,15 +581,11 @@ export class StaffAIStreamState {
             isComplete && active.length ? `未完了 ${active.length}件` : '',
             history.length > visible.length ? `直近と実行中の進捗${visible.length}件（ツール${visibleTools}件）を表示` : '',
         ].filter(Boolean).join('\n');
-        const fields = visible.map(item => {
+        const fields = isComplete ? [] : visible.map(item => {
             if (item.kind === 'thinking') {
                 const thinking = item.thinking;
-                const preview = escapeMarkdownTail(thinking.text
-                    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-                    .replace(/@/g, '@\u200b').replace(/</g, '‹').replace(/\s+/g, ' ').trim(), 500);
-                const trimmed = thinking.characters > thinking.text.length || preview.trimmed;
-                return {name: `💭 Thinking ${thinking.number} · ${thinking.finished ? '完了' : 'ストリーミング中'}（${thinking.characters}文字）`,
-                    value: preview.text ? `${trimmed ? '…' : ''}${preview.text}` : 'Thinkingを受信中…', inline: false};
+                return {name: `💭 Thinking ${thinking.number} · ${thinking.finished ? '完了' : '処理中'}（${thinking.characters}文字）`,
+                    value: thinking.finished ? '推論完了' : '推論中…', inline: false};
             }
             return this.toolField(item.tool, now, isComplete);
         });
@@ -543,7 +601,7 @@ export class StaffAIStreamState {
             ...(fields.length ? {fields} : {}),
             footer: {text: `出力 ${speed} toks/s · ${tokens}`},
         };
-        const full = formatDiscordResponse(stripDiscordStreamMetadata(staffVisibleAnswer(answer)));
+        const full = formatDiscordResponse(stripDiscordStreamMetadata(answer));
         const overflow = full.length > DISCORD_LIMIT;
         return {content: full ? overflow ? clipDiscordResponse(full, isComplete ? 1900 : DISCORD_LIMIT)
             + (isComplete ? '\n\n全文は添付の回答ファイルをご覧ください。' : '') : full

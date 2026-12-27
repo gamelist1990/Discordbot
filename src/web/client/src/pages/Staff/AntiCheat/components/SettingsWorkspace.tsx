@@ -823,6 +823,12 @@ const channelFields = [
     emptyLabel: "表示しない",
   },
   {
+    key: "a8StatusChannelId",
+    title: "A8推論ステータス",
+    description: "A8の推論状況・速度・KVキャッシュ・GPU使用率を1件のEmbedで表示します。推論中は約5秒ごとに更新します。空欄で表示を停止します。",
+    emptyLabel: "表示しない",
+  },
+  {
     key: "avatarLogChannelId",
     title: "アバターログ",
     description: "アバターの変更・検査に関するログの送信先です。",
@@ -891,7 +897,7 @@ function NotificationSettings(p: AntiCheatViewProps) {
           </button>
         </div>
       )}
-      {channelFields.map((field) => (
+      {channelFields.filter((field) => field.key !== "a8StatusChannelId" || Object.hasOwn(p.draft, "a8StatusChannelId")).map((field) => (
         <article className={styles.card} key={field.key}>
           <div className={styles.cardHeading}>
             <h3>{field.title}</h3>

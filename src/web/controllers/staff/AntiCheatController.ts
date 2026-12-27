@@ -1,3 +1,4 @@
+import { A8_LOG_GUILD, a8StatusChannel } from '../../../core/status/A8InferenceStatus.js';
 import { getLiveGuildManagementLevel } from '../../middleware/liveGuildAccess.js';
 import { Request, Response } from 'express';
 import { BotClient } from '../../../core/platform/BotClient.js';
@@ -14,10 +15,11 @@ import { antiNukeManager } from '../../../core/anticheat/AntiNukeManager.js';
  * the editable settings document. Apart from leaking history to the browser,
  * echoing it made subsequent saves grow past Express' request-body limit. */
 function editableSettings(
-    settings: GuildAntiCheatSettings
+    settings: GuildAntiCheatSettings, guildId: string
 ): Omit<GuildAntiCheatSettings, 'userTrust' | 'recentLogs' | 'watchUsers'> {
     const { userTrust: _userTrust, recentLogs: _recentLogs, watchUsers: _watchUsers, ...editable } = settings;
-    return editable;
+    if (guildId !== A8_LOG_GUILD) { delete editable.a8StatusChannelId; return editable; }
+    return {...editable, a8StatusChannelId: a8StatusChannel(settings)};
 }
 
 /**
@@ -78,7 +80,7 @@ export class AntiCheatController {
             const userTrust = await antiCheatManager.getAllUserTrust(guildId);
 
             res.json({
-                settings: editableSettings(settings),
+                settings: editableSettings(settings, guildId),
                 userTrustCount: Object.keys(userTrust).length
             });
         } catch (error) {
@@ -133,6 +135,24 @@ export class AntiCheatController {
                     res.status(400).json({ error: 'dotステータスには、Botが閲覧・送信・埋め込みできるテキストチャンネルを指定してください。' }); return;
                 }
             }
+            if (updates.a8StatusChannelId !== undefined) {
+                if (guildId !== A8_LOG_GUILD) {
+                    res.status(403).json({ error: 'A8推論ステータスは対象サーバーでのみ設定できます。' }); return;
+                }
+                if (updates.a8StatusChannelId !== null) {
+                    if (!a8StatusChannel({a8StatusChannelId:updates.a8StatusChannelId})) {
+                        res.status(400).json({ error: 'A8推論ステータスのチャンネルIDが不正です。' }); return;
+                    }
+                    const guild = await this.botClient.client.guilds.fetch(guildId);
+                    const channel = await guild.channels.fetch(updates.a8StatusChannelId).catch(() => null);
+                    const me = guild.members.me || await guild.members.fetchMe();
+                    if (!channel?.isTextBased() || !('send' in channel) || !channel.permissionsFor(me)?.has([
+                        PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks,
+                    ])) {
+                        res.status(400).json({ error: 'A8推論ステータスには、Botが閲覧・送信・埋め込みできるテキストチャンネルを指定してください。' }); return;
+                    }
+                }
+            }
             const contentConfig = updates.detectors?.contentSafety?.config;
             if (contentConfig) {
                 for (const key of ['customRulesChannelId', 'customRulesMessageId']) {
@@ -170,7 +190,7 @@ export class AntiCheatController {
 
             res.json({ 
                 success: true,
-                settings: editableSettings(newSettings)
+                settings: editableSettings(newSettings, guildId)
             });
         } catch (error) {
             Logger.error('Error updating AntiCheat settings:', error);

@@ -6,6 +6,7 @@ import styles from "./StaffHelpPage.module.css";
 type TabType = "help" | "services";
 
 const services = [
+  { title: "絵文字管理", description: "カスタム絵文字の一括登録・画像置換・削除と、AI用の意味付けを管理します。", path: "/staff/emoji-manager", icon: "emoji_emotions" },
   { title: "Staff AI", description: "トークン・速度統計と会話メモリーの閲覧、編集、削除。", path: "/staff/ai", icon: "psychology" },
   { title: "出来事ライブラリ", description: "AIが記録したサーバーの出来事を、月ごと・週ごとの階層で辞書のように引けます。", path: "/staff/episodes", icon: "menu_book" },
   {
@@ -61,6 +62,7 @@ const services = [
 ];
 
 const serviceCategories: Record<string, string> = {
+  "/staff/emoji-manager": "manage",
   "/staff/ai": "community",
   "/staff/episodes": "community",
   "/staff/server-builder": "manage",

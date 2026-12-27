@@ -1,5 +1,5 @@
 import type { OpenAIChatManager } from './OpenAIChatManager.js';
-import { webSearchDefinition, webSearchHandler } from '../ChatAIChannel/tools/webSearchBing.js';
+import { webSearchDefinition, webSearchEvidenceHandler } from '../ChatAIChannel/tools/webSearchBing.js';
 
 /**
  * Trigger an actual public web lookup for direct search requests. Do not treat
@@ -23,19 +23,20 @@ export function dotWebResearchQuery(message: string): string | null {
 export function registerDotWebSearchTool(manager: Pick<OpenAIChatManager, 'registerTool'>): void {
     manager.registerTool(webSearchDefinition, async (args) => {
         const count = Number(args?.count);
-        const result = await webSearchHandler({
+        const result = await webSearchEvidenceHandler({
             ...args,
             count: Number.isFinite(count) ? Math.max(1, Math.min(5, Math.floor(count))) : 4,
             country: typeof args?.country === 'string' ? args.country : 'JP',
             language: typeof args?.language === 'string' ? args.language : 'ja-JP',
             safe_search: true,
         });
-        return String(result).slice(0, 8500);
+        return typeof result === 'string' ? result : JSON.stringify(result);
     });
 }
 
 export async function runDotWebSearch(query: string): Promise<string> {
-    return String(await webSearchHandler({
+    const result = await webSearchEvidenceHandler({
         query, count: 4, country: 'JP', language: 'ja-JP', safe_search: true,
-    })).slice(0, 8500);
+    });
+    return typeof result === 'string' ? result : JSON.stringify(result);
 }

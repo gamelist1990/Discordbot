@@ -11,7 +11,7 @@ const uploadImageDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'upload_image',
-        description: 'youtube_detailsで抽出した静止画、またはimage_editorで作成した画像をDiscordチャンネルへ添付します。ユーザーへ完成画像を渡す場合に使います。',
+        description: 'image_editor または youtube_details(capture) で用意した候補画像をDiscordチャンネルへ添付送信する（最大4枚）。成功結果を確認してから送信完了と伝えること。',
         parameters: {
             type: 'object',
             properties: {

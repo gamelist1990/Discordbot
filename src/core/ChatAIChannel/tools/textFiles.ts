@@ -19,7 +19,7 @@ export const createTextFileDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'create_text_file',
-        description: 'ユーザーへ渡す軽量なテキスト成果物を作成します。uploadsへ隔離して保存され、Discordへ送るには続けてupload_filesを呼びます。対応形式: txt, md, html, css, json, csv, xml, yaml, js, ts, pyなど。1ファイル最大256KiB。',
+        description: 'ユーザーへ渡すテキストファイルを作成する（txt/md/html/css/json/csv/xml/yaml/js/ts/py等、最大256KiB）。Discordへ送るには続けて upload_files を呼ぶこと。',
         parameters: {
             type: 'object',
             properties: {
@@ -35,7 +35,7 @@ export const uploadFilesDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'upload_files',
-        description: 'create_text_fileで作成したテキストファイルを、このDiscordチャンネルへ添付します。ファイルを作成・送信したと説明する前に、必ず成功結果を確認してください。',
+        description: 'create_text_file で作成したファイルをDiscordチャンネルへ添付送信する（最大5件）。必ず成功結果を確認してから完了と伝えること。',
         parameters: {
             type: 'object',
             properties: {

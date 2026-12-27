@@ -108,7 +108,7 @@ export const CollapsibleSection: React.FC<{
 }> = ({ eyebrow, title, description, badge, headerActions, defaultOpen = false, children }) => {
   const [open, setOpen] = useState(defaultOpen);
   return <section className={ui.panel} aria-label={title}>
-    <div className={`${ui.sectionHeader} ${open ? '' : styles.headerClosed}`}>
+    <div className={`${ui.sectionHeader} ${styles.collapsibleHeader} ${open ? '' : styles.headerClosed}`}>
       <button type="button" className={styles.sectionToggle} aria-expanded={open} onClick={() => setOpen(v => !v)}>
         <span className={styles.sectionToggleText}>
           <span>{eyebrow}</span>
@@ -117,8 +117,12 @@ export const CollapsibleSection: React.FC<{
         </span>
         <span className={`material-icons ${styles.chevron} ${open ? styles.chevronOpen : ''}`} aria-hidden="true">expand_more</span>
       </button>
-      {badge}
-      {headerActions}
+      {(badge || headerActions) ? (
+        <div className={styles.collapsibleExtras}>
+          {badge}
+          {headerActions}
+        </div>
+      ) : null}
     </div>
     {open ? children : null}
   </section>;
@@ -439,7 +443,7 @@ const StaffAIPage: React.FC = () => {
         <button type="button" className={`${ui.button} ${ui.serverRefreshButton}`} onClick={() => void refresh(guildId, true)} disabled={loading || !guildId}>
           {icon('refresh')} {loading ? '更新中…' : '更新'}
         </button>
-        <Link to="/staff/episodes" className={ui.button}>{icon('menu_book')} 出来事ライブラリ</Link>
+        <Link to="/staff/episodes" className={ui.button}>{icon('menu_book')} 日記・出来事ライブラリ</Link>
       </div>
     </header>
 
@@ -631,16 +635,16 @@ const StaffAIPage: React.FC = () => {
           </CollapsibleSection>
           <CollapsibleSection
             eyebrow={<span className={ui.eyebrow}>Memory workspace</span>}
-            title="メモリーライブラリ"
-            description="通常のサーバー会話を蓄積し、12時間ごとにチャンネル別の会話を確認し、バックグラウンドで出来事を更新します。/staff aiの利用は不要です。AIChannelとStaff AIは共通の話し方設定を使います。"
-            headerActions={<button type="button" className={ui.buttonDanger} disabled={busy || (!memories.length && !personality.learnedSummary)} onClick={() => { setDeleting('all'); setConfirmation(''); }}>
+            title="日記メモリー"
+            description="通常のサーバー会話を日記形式でまとめます。「日記ライブラリ」から月ごと・週ごとに閲覧・検索・編集できます。"
+            headerActions={<><Link to="/staff/episodes" className={ui.button}>{icon('menu_book')} 日記ライブラリを開く</Link><button type="button" className={ui.buttonDanger} disabled={busy || (!memories.length && !personality.learnedSummary)} onClick={() => { setDeleting('all'); setConfirmation(''); }}>
               {icon('delete_outline')} 全件削除
-            </button>}
+            </button></>}
           >
             <div className={ui.toolbar}>
               <div className={ui.tabs} role="tablist" aria-label="メモリー種別">
                 <button role="tab" aria-selected={tab === 'daily'} type="button" className={`${ui.tab} ${tab === 'daily' ? ui.tabActive : ''}`}>
-                  出来事 <small>{counts.daily}</small>
+                  日記 <small>{counts.daily}</small>
                 </button>
               </div>
               <label className={ui.searchWrap}>{icon('search')}<input aria-label="メモリー検索" placeholder="タイトル・本文を検索" value={search} onChange={e => setSearch(e.target.value)} /></label>

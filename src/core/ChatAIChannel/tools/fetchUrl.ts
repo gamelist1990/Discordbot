@@ -6,7 +6,7 @@ const fetchUrlDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'fetch_url',
-        description: '公開HTTP/HTTPS URLをNode fetchで取得し、HTML本文をMarkdownで返します。Chrome不要。JS描画が必要な場合だけ任意のbrowserモードを使用。検索結果のURLを正確に使用してください。ローカルIP、プライベートIP、危険なリンクは拒否します。',
+        description: '指定された公開 http(s) URL の本文をMarkdownで取得する（通常は readable、JS描画が必須な場合のみ browser）。URLは発言や検索結果にある正確な値のみ使い、推測で生成しないこと。',
         parameters: {
             type: 'object',
             properties: {

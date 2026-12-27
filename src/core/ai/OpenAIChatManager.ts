@@ -26,6 +26,7 @@ export class OpenAIChatManager extends ChatGPTClient {
             apiEndpoint: config.pexAi.endpoint,
             apiKey: config.pexAi.apiKey || undefined,
             defaultModel: config.pexAi.model,
+            proxyEndpoints: [],
             ...options,
         });
     }
@@ -83,14 +84,23 @@ export class OpenAIChatManager extends ChatGPTClient {
         let outputTokens: number | undefined;
         let generatedSeconds: number | undefined;
         let predictedPerSecond: number | undefined;
-        const baseOptions = this.withPexModelFallback(options);
-        const streamOptions: GenerateTextOptions = handle ? {
+        let verifiedModel: string | null = null;
+        const baseOptions = this.withPexModelFallback(options?.discordAnswer ? {
+            statefulResponses: config.pexAi.statefulResponses,
+            responseJsonFormat: config.pexAi.responseJsonFormat,
+            ...options,
+        } : options);
+        const streamOptions: GenerateTextOptions = {
             ...baseOptions,
-            onPrefillProgress: (info) => {
+            onResponseModel: identity => {
+                verifiedModel = identity.state === 'verified' || identity.state === 'alias' ? identity.reported : null;
+                baseOptions.onResponseModel?.(identity);
+            },
+            ...(handle ? { onPrefillProgress: info => {
                 try { handle.notePrefill(info); } catch { /* 計測失敗は生成へ影響させない */ }
                 baseOptions.onPrefillProgress?.(info);
-            },
-        } : baseOptions;
+            } } : {}),
+        };
         try {
             await this.streamResponse(messages, (delta) => {
                 if (delta.type === 'usage') {
@@ -112,7 +122,7 @@ export class OpenAIChatManager extends ChatGPTClient {
                         outputTokens,
                         generatedSeconds,
                         decodeTokensPerSecond: predictedPerSecond,
-                        model: options?.statusContext?.model ?? config.pexAi.model,
+                        model: verifiedModel,
                     }, Date.now(), completed);
                 } catch { /* 同上 */ }
             }
@@ -123,14 +133,14 @@ export class OpenAIChatManager extends ChatGPTClient {
     private statusHandleFor(options?: GenerateTextOptions) {
         try {
             if (options?.statusContext) {
-                return dotStatusStats.beginGeneration(options.statusContext);
+                return dotStatusStats.beginGeneration({...options.statusContext, model: null});
             }
             const purpose = options?.usageContext?.purpose;
             if (purpose !== 'staff-ai' && purpose !== 'staff-ai-scheduled') return null;
             return dotStatusStats.beginGeneration({
                 kind: 'staff',
                 guildId: options?.usageContext?.guildId ?? null,
-                model: config.pexAi.model,
+                model: null,
             });
         } catch {
             return null;
@@ -138,6 +148,7 @@ export class OpenAIChatManager extends ChatGPTClient {
     }
 
     private withPexModelFallback(options?: GenerateTextOptions): GenerateTextOptions {
+        options = { modelAliases: config.pexAi.modelAliases, ...options };
         const requestedModels = Array.isArray(options?.model)
             ? options.model
             : options?.model

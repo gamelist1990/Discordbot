@@ -114,3 +114,44 @@
 @media (prefers-reduced-motion: reduce) {
   .chevron { transition: none; }
 }
+
+/* --- 折りたたみヘッダーのアクション折り返し修正（モバイルでの重なり・1文字潰れ防止） --- */
+.collapsibleHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+.collapsibleHeader .sectionToggle {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.collapsibleExtras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+}
+@media (max-width: 640px) {
+  .collapsibleHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .collapsibleHeader .sectionToggle {
+    flex: none;
+    width: 100%;
+  }
+  .collapsibleExtras {
+    width: 100%;
+    padding-top: 10px;
+    border-top: 1px solid var(--app-border);
+  }
+  .collapsibleExtras > a,
+  .collapsibleExtras > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

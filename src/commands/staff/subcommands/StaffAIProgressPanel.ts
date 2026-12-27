@@ -65,7 +65,7 @@ export function buildStaffAIProgressView(details: StaffAIProgressDetails, id: st
 
 /** Persist only public display metadata. Raw arguments, reasoning text and the answer are excluded. */
 export async function completedStaffAIReply(state: StaffAIStreamState,
-    context: {id: string; guildId: string | null; channelId: string}, answer = state.content,
+    context: {id: string; guildId: string | null; channelId: string}, answer = '',
     storage: ProgressStorage = database) {
     const payload = state.renderDiscord(true, answer);
     const details = state.completedProgressDetails();

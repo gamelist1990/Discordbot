@@ -29,6 +29,7 @@ export interface DotStatusEmbedOptions {
     spinnerFrame?: number;
     /** 総稼働時間。省略時はスナップショットの uptimeMs。 */
     uptimeMs?: number;
+    omitTarget?: boolean;
 }
 
 export const DOT_STATUS_IDLE_COLOR = 0x5865f2;
@@ -73,20 +74,22 @@ export function buildDotStatusEmbed(snapshot: DotStatusSnapshot, options: DotSta
     const spinner = DOT_STATUS_SPINNER[frame];
     const fields: DotStatusEmbedField[] = [];
 
+    const phase=active?.phase==='reading'?'会話を読んでいます':active?.phase==='thinking'?'返信を考えています':active?.phase==='lookup'?'API照会中':active?.phase==='starting'?'応答準備中':active?.phase==='input'?'入力処理中':active?.phase==='output'?'本文生成中':'生成中';
+    const parallel=(snapshot.activeCount??0)>1?' · '+snapshot.activeCount+'件並列':'';
     fields.push({
         name: '状態',
-        value: active ? `生成中 ${spinner}` : '待機中 — 次の会話を待っています',
+        value: active ? `${phase} ${spinner}${parallel}` : '待機中 — 呼びかけを待っています',
         inline: false,
     });
 
     if (active) {
         const target = targetLabel(active);
-        if (target) {
+        if (target && !options.omitTarget) {
             fields.push({ name: '対象', value: target, inline: true });
         }
         fields.push({
             name: '種類',
-            value: active.kind === 'dot' ? '常駐dot（Ciel）'
+            value: active.kind === 'dot' ? '常駐Dot'
                 : active.kind === 'subagent' ? 'サブエージェント' : 'スタッフAIタスク',
             inline: true,
         });
@@ -145,7 +148,7 @@ export function buildDotStatusEmbed(snapshot: DotStatusSnapshot, options: DotSta
         totalLines.push(`完了: ${numberFormat.format(totals.completionTokens)} tok`);
     }
     if (totalLines.length) {
-        fields.push({ name: '累計（dot）', value: totalLines.join('\n'), inline: false });
+        fields.push({ name: options.omitTarget ? 'Dotの累計（Bot全体）' : '累計（dot）', value: totalLines.join('\n'), inline: false });
     }
 
     if (snapshot.model) {
@@ -160,8 +163,8 @@ export function buildDotStatusEmbed(snapshot: DotStatusSnapshot, options: DotSta
     return {
         title: '🛰️ dot ステータス',
         description: active
-            ? 'Ciel が応答を生成しています。'
-            : 'Ciel は待機中です。会話を監視しています。',
+            ? 'Dot がリクエストを処理しています。'
+            : 'Dot は待機中です。メンションや返信で呼べます。',
         color: active ? DOT_STATUS_ACTIVE_COLOR : DOT_STATUS_IDLE_COLOR,
         fields,
         footer: { text: 'dot status · 2秒間隔（待機中は60秒）で更新' },

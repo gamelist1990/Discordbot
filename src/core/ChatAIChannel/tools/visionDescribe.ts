@@ -16,7 +16,7 @@ const visionDescribeDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'vision_describe_image',
-        description: '画像認識が必要な場合だけ、指定された直近添付画像を現在の画像解析モデルで解析します。',
+        description: '直近のユーザー添付画像の内容を画像解析モデルで読み取る。画像の詳細確認が必要なときだけ使う。',
         parameters: {
             type: 'object',
             properties: {

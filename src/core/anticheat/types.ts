@@ -384,6 +384,7 @@ export interface GuildAntiCheatSettings {
     aiLogChannelId: string | null;
     /** dot常駐AIのライブステータス（1メッセージのダッシュボード）を置くチャンネル。 */
     dotStatusChannelId: string | null;
+    a8StatusChannelId?: string | null;
     autoTimeout: {
         enabled: boolean;
         durationSeconds: number;

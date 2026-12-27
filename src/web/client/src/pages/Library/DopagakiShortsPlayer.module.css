@@ -1,0 +1,1660 @@
+/* ============================================================================
+ * ドパガキモード — 日本のバズるYouTube Shorts / 切り抜き・バラエティ完全設計
+ * ・セーフゾーン中央〜上部配置 / 3色ルール / 立体二重フチTVテロップ（1〜2行・15文字以内）
+ * ・高速カット（2〜3.5秒）＋音ハメマイクロズーム＋同時クロス・トランジション
+ * ============================================================================ */
+
+.shell {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  height: 100dvh;
+  width: 100vw;
+  background: var(--app-bg);
+  color: var(--app-ink);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* ==================== UNIFIED TOP BAR ==================== */
+.topBar {
+  flex-shrink: 0;
+  z-index: 145;
+  width: 100%;
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.topBarInner {
+  width: min(1360px, calc(100% - 24px));
+  margin: 0 auto;
+  min-height: 52px;
+  padding: 6px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.topLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface-soft);
+  color: var(--app-ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.backBtn:hover {
+  color: var(--app-ink);
+  border-color: var(--app-border-strong);
+}
+
+.brandGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ytShortsMark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #ff0033;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.brandText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brandTitle {
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--app-ink);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brandSub {
+  font-size: 0.72rem;
+  color: var(--app-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modeTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--app-surface-soft);
+  border: 1px solid var(--app-border);
+  flex-shrink: 0;
+}
+
+.modeTabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--app-ink-soft);
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.modeTabActive {
+  background: var(--app-surface);
+  color: var(--app-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.modeTabActiveIcon {
+  color: #ff0033;
+}
+
+/* ==================== VIEW 1: HIGH-IMPACT YOUTUBE SHORTS GRID ==================== */
+.gridScroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  background: var(--app-bg);
+}
+
+.gridContainer {
+  width: min(1240px, calc(100% - 28px));
+  margin: 0 auto;
+  padding: 18px 0 calc(48px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.searchBarRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.searchInputWrap {
+  position: relative;
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 12px;
+  font-size: 18px;
+  color: var(--app-ink-muted);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 38px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-surface);
+  color: var(--app-ink);
+  font-size: 0.88rem;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: #ff0033;
+  box-shadow: 0 0 0 3px rgba(255, 0, 51, 0.14);
+}
+
+.searchClearBtn {
+  position: absolute;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: var(--app-surface-soft);
+  color: var(--app-ink-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.filterControlBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-ink-soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filterControlBtnActive {
+  border-color: #ff0033;
+  color: #ff0033;
+  background: rgba(255, 0, 51, 0.08);
+}
+
+.chipRail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.chipRail::-webkit-scrollbar {
+  display: none;
+}
+
+.channelChipBtn {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-ink-soft);
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.channelChipActive {
+  background: var(--app-ink);
+  color: var(--app-bg);
+  border-color: var(--app-ink);
+}
+
+.gridSummaryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--app-ink-muted);
+}
+
+.shortsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(194px, 1fr));
+  gap: 18px 14px;
+}
+
+@media (max-width: 640px) {
+  .shortsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 10px;
+  }
+}
+
+.shortCard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  min-width: 0;
+}
+
+/* Full-Bleed Viral Japanese YouTube Shorts 9:16 Thumbnail */
+.thumbFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid var(--app-border-strong);
+  background: linear-gradient(155deg, var(--th-bg-start, #faf4e8) 0%, var(--th-bg-end, #f2e5cb) 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.shortCard:hover .thumbFrame {
+  transform: translateY(-4px) scale(1.015);
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.22);
+  border-color: #ff0033;
+}
+
+.thumbTexture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.24;
+  background-image: radial-gradient(currentColor 1.2px, transparent 1.2px);
+  background-size: 11px 11px;
+  z-index: 1;
+}
+
+.thumbTextureDark { color: rgba(255, 255, 255, 0.25); }
+.thumbTextureLight { color: rgba(24, 24, 27, 0.22); }
+
+/* Expressive Full-Bleed Thumbnail Art Layer */
+.thumbFullArtSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.thumbCenteredArtSvg {
+  position: absolute;
+  inset: 12% 4% 28% 4%;
+  display: grid;
+  place-items: center;
+  z-index: 2;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.22));
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shortCard:hover .thumbFullArtSvg,
+.shortCard:hover .thumbCenteredArtSvg {
+  transform: scale(1.06);
+}
+
+.thumbFullArtSvg :global(svg),
+.thumbCenteredArtSvg :global(svg) {
+  width: 100%;
+  height: 100%;
+}
+
+.thumbTopRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 9px 9px 0;
+  z-index: 4;
+}
+
+.thumbBadge {
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: var(--th-accent, #dc2626);
+  color: var(--th-accent-ink, #ffffff);
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.72rem;
+  font-weight: 900;
+  border: 2px solid #111111;
+  box-shadow: 2.5px 2.5px 0 #111111;
+  transform: rotate(-2deg);
+  max-width: 64%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thumbStatusChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(17, 17, 20, 0.86);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* Punchy Viral YouTube Shorts Thumbnail Title Overlay (Huge Double-Outlined Typography!) */
+.thumbTitleScrim {
+  position: relative;
+  z-index: 4;
+  padding: 32px 10px 12px;
+  background: linear-gradient(180deg, transparent 0%, rgba(12, 12, 16, 0.78) 54%, rgba(12, 12, 16, 0.94) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.thumbCoverTitle {
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.98rem;
+  font-weight: 900;
+  line-height: 1.24;
+  color: #fde047;
+  -webkit-text-stroke: 3px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #111111, 0 5px 12px rgba(0, 0, 0, 0.8);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.thumbCoverSub {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thumbCardInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.thumbCardTitle {
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--app-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.thumbCardMeta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.73rem;
+  color: var(--app-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== VIEW 2: PRO JAPANESE SHORTS VIDEO PLAYER ==================== */
+.playerStageWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--app-bg);
+  overflow: hidden;
+}
+
+.feedScroller {
+  width: 100%;
+  height: 100%;
+  overflow-y: scroll;
+  overflow-x: hidden;
+  scroll-snap-type: y mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.feedScroller::-webkit-scrollbar {
+  display: none;
+}
+
+.slideOuter {
+  height: 100%;
+  width: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.shortsUnit {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.videoFrame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #141418;
+  isolation: isolate;
+}
+
+@media (min-width: 720px) {
+  .slideOuter {
+    padding: 16px 86px;
+  }
+
+  .shortsUnit {
+    width: auto;
+    height: min(calc(100% - 4px), 820px);
+    align-items: flex-end;
+  }
+
+  .videoFrame {
+    width: min(440px, calc((100dvh - 90px) * 9 / 16));
+    height: 100%;
+    border-radius: 18px;
+    border: 1px solid var(--app-border-strong);
+    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.26);
+  }
+}
+
+.desktopNavRail {
+  display: none;
+}
+
+@media (min-width: 720px) {
+  .desktopNavRail {
+    position: absolute;
+    right: 22px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .desktopNavBtn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-surface);
+    color: var(--app-ink);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .desktopNavBtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+}
+
+/* ==================== EDITORIAL VIDEO CANVAS & PINNED VIRAL TV HEADER ==================== */
+.videoCanvasRoot {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--sc-bg-start, #faf4e8) 0%, var(--sc-bg-end, #f2e5cb) 100%);
+  color: var(--sc-ink, #18181b);
+  transition: background 280ms ease;
+}
+
+.theme_comic-cream { --panel-bg: #ffffff; --panel-border: #111111; --panel-shadow: 5px 5px 0 #111111; }
+.theme_variety-yellow { --panel-bg: #ffffff; --panel-border: #111111; --panel-shadow: 5px 5px 0 #e11d48; }
+.theme_discord-log { --panel-bg: #2b2d31; --panel-border: #3f4147; --panel-shadow: 0 14px 32px rgba(0, 0, 0, 0.48); }
+.theme_retro-sky { --panel-bg: #ffffff; --panel-border: #0f172a; --panel-shadow: 5px 5px 0 #2563eb; }
+.theme_film-journal { --panel-bg: #fffdf8; --panel-border: #292524; --panel-shadow: 0 10px 26px rgba(41, 37, 36, 0.22); }
+
+.motionCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Pinned Top Viral TV-Style Hook Header (Signature Japanese Shorts Design!) */
+.pinnedHookBanner {
+  position: absolute;
+  top: 22px;
+  left: 12px;
+  right: 12px;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(17, 17, 20, 0.88);
+  border: 2px solid #ffffff;
+  box-shadow: 0 4px 0 #111111, 0 8px 20px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.pinnedHookTag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--sc-accent, #dc2626);
+  color: var(--sc-accent-ink, #ffffff);
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.68rem;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.pinnedHookTitle {
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== DUAL-LAYER CROSS-TRANSITIONS ==================== */
+.sceneLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 70px 64px 168px 16px;
+  will-change: transform, opacity, filter;
+}
+
+@media (min-width: 720px) {
+  .sceneLayer {
+    padding: 72px 24px 158px 24px;
+  }
+}
+
+.layerExiting {
+  z-index: 7;
+  pointer-events: none;
+  animation: exitWhipZoom 290ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.layerEntering {
+  z-index: 9;
+  animation: enterWhipZoom 310ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.layerEntering_slide-up { animation: enterWhipUp 290ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.layerExiting_slide-up { animation: exitWhipUp 270ms cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+.layerEntering_flash { animation: enterFlashCut 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+@keyframes exitWhipZoom {
+  0% { transform: scale(1) translateY(0); opacity: 1; filter: blur(0px); }
+  100% { transform: scale(1.22) translateY(-22px); opacity: 0; filter: blur(5px); }
+}
+@keyframes enterWhipZoom {
+  0% { transform: scale(0.86) translateY(28px); opacity: 0; filter: blur(3px); }
+  100% { transform: scale(1) translateY(0); opacity: 1; filter: blur(0px); }
+}
+@keyframes exitWhipUp {
+  0% { transform: translateY(0) scale(1); opacity: 1; }
+  100% { transform: translateY(-42%) scale(0.95); opacity: 0; }
+}
+@keyframes enterWhipUp {
+  0% { transform: translateY(38%) scale(0.96); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes enterFlashCut {
+  0% { transform: scale(1.09); opacity: 0.2; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.cameraRig {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  will-change: transform;
+}
+
+/* ==================== PRO JAPANESE TV-VARIETY DOUBLE-BORDERED TELOP (MAX 1-2 LINES!) ==================== */
+.telopArea {
+  width: 100%;
+  max-width: 344px;
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+/* Punchy Section Headline (Optional secondary badge above live spoken telop) */
+.sectionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 11px;
+  border-radius: 6px;
+  background: #111111;
+  color: #fde047;
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.76rem;
+  font-weight: 900;
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 0 #111111;
+  max-width: 96%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Signature Viral Japanese Shorts Spoken Micro-Telop (1-2 lines, 10-15 chars, HUGE double-outlined pop!) */
+.viralTelop {
+  margin: 0;
+  padding: 2px 6px;
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: clamp(1.42rem, 6.2vw, 1.98rem);
+  font-weight: 900;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  -webkit-text-stroke: 6px #111111;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 0 2px #ffffff) drop-shadow(0 4px 0 #111111) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  animation: telopSnap 200ms cubic-bezier(0.18, 1.48, 0.35, 1) both;
+}
+
+@keyframes telopSnap {
+  0% { transform: scale(0.74) translateY(8px); opacity: 0.15; }
+  65% { transform: scale(1.07) translateY(-2px); opacity: 1; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+.telopAccentWord {
+  display: inline-block;
+  color: #fde047;
+  transform: scale(1.08);
+  margin: 0 2px;
+}
+
+.telopRedWord {
+  display: inline-block;
+  color: #ff3b5c;
+  transform: scale(1.1);
+  margin: 0 2px;
+}
+
+/* ==================== 7 FREE-FORM 9:16 LAYOUTS ==================== */
+.fullCanvasWrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  z-index: 2;
+}
+
+.fullCanvasWrap :global(svg) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fullCanvasOverlay {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 76px 64px 168px 16px;
+}
+
+@media (min-width: 720px) {
+  .fullCanvasOverlay { padding: 78px 24px 158px 24px; }
+}
+
+.pos_top { justify-content: flex-start; }
+.pos_center { justify-content: center; }
+.pos_bottom { justify-content: flex-end; }
+.pos_none { justify-content: flex-end; }
+
+/* Rich SVG animation classes */
+.videoCanvasRoot :global(.svg-hero),
+.videoCanvasRoot :global(.anim-float) { transform-box: fill-box; transform-origin: center; animation: agFloat 1.8s ease-in-out infinite alternate; }
+.videoCanvasRoot :global(.svg-accent),
+.videoCanvasRoot :global(.anim-pulse) { transform-box: fill-box; transform-origin: center; animation: agPulse 0.85s ease-in-out infinite alternate; }
+.videoCanvasRoot :global(.svg-bg),
+.videoCanvasRoot :global(.anim-spin) { transform-box: fill-box; transform-origin: center; animation: agSpin 12s linear infinite; }
+.videoCanvasRoot :global(.anim-pop) { transform-box: fill-box; transform-origin: center; animation: agPop 360ms cubic-bezier(0.2, 1.45, 0.35, 1) both; }
+.videoCanvasRoot :global(.anim-slide-l) { transform-box: fill-box; transform-origin: center; animation: agSlideL 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.videoCanvasRoot :global(.anim-slide-r) { transform-box: fill-box; transform-origin: center; animation: agSlideR 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.videoCanvasRoot :global(.anim-shake) { transform-box: fill-box; transform-origin: center; animation: agShake 340ms ease-in-out infinite; }
+.videoCanvasRoot :global(.anim-bounce) { transform-box: fill-box; transform-origin: center; animation: agBounce 0.78s cubic-bezier(0.3, 1.35, 0.4, 1) infinite alternate; }
+
+@keyframes agFloat { 0% { transform: translateY(-6px) rotate(-1.5deg); } 100% { transform: translateY(7px) rotate(1.5deg); } }
+@keyframes agPop { 0% { transform: scale(0.4); opacity: 0; } 70% { transform: scale(1.09); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes agSlideL { 0% { transform: translateX(52px); opacity: 0; } 100% { transform: translateX(0); opacity: 1; } }
+@keyframes agSlideR { 0% { transform: translateX(-52px); opacity: 0; } 100% { transform: translateX(0); opacity: 1; } }
+@keyframes agPulse { 0% { transform: scale(0.92); } 100% { transform: scale(1.1); } }
+@keyframes agSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes agShake { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-3px, 2px); } 75% { transform: translate(3px, -2px); } }
+@keyframes agBounce { 0% { transform: translateY(4px); } 100% { transform: translateY(-12px); } }
+
+/* Comic Illustration Card Frame */
+.artCardFrame {
+  position: relative;
+  width: min(260px, 66vw);
+  height: min(240px, 60vw);
+  max-height: 32dvh;
+  border-radius: 18px;
+  background: var(--panel-bg, #ffffff);
+  border: 3px solid var(--panel-border, #111111);
+  box-shadow: var(--panel-shadow, 5px 5px 0 #111111);
+  display: grid;
+  place-items: center;
+  padding: 10px;
+}
+
+.svgArtInner {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.svgArtInner :global(svg) {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.kickerBanner {
+  position: absolute;
+  top: -14px;
+  left: 12px;
+  padding: 3px 11px;
+  border-radius: 7px;
+  background: var(--sc-accent, #dc2626);
+  color: var(--sc-accent-ink, #ffffff);
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.76rem;
+  font-weight: 900;
+  border: 2.5px solid #111111;
+  box-shadow: 3px 3px 0 #111111;
+  transform: rotate(-2.5deg);
+  z-index: 4;
+}
+
+.onomatopoeiaSticker {
+  position: absolute;
+  top: -15px;
+  right: -12px;
+  font-family: "Dela Gothic One", "Noto Sans JP", sans-serif;
+  font-size: clamp(1.25rem, 4.8vw, 1.65rem);
+  font-weight: 900;
+  color: #fde047;
+  -webkit-text-stroke: 3px #111111;
+  paint-order: stroke fill;
+  text-shadow: 3.5px 3.5px 0 #111111;
+  transform: rotate(11deg);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 5;
+  transition: transform 220ms cubic-bezier(0.2, 1.48, 0.35, 1), opacity 180ms ease;
+}
+
+/* Layout 2: Authentic Animated Discord Chat Replay with Reactions & Typing Indicator */
+.discordStage {
+  width: 100%;
+  max-width: 336px;
+  border-radius: 16px;
+  background: #2b2d31;
+  border: 2px solid #111111;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 4px 4px 0 #111111;
+  overflow: hidden;
+  color: #dbdee1;
+  text-align: left;
+}
+
+.discordHeader {
+  padding: 8px 12px;
+  background: #1e1f22;
+  border-bottom: 1px solid #383a40;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #f2f3f5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.discordLivePill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #23a55a;
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 900;
+}
+
+.discordList {
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.discordMsg {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  animation: discordPop 240ms cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+
+@keyframes discordPop {
+  0% { transform: translateY(14px) scale(0.92); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.discordAvatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.discordBody { min-width: 0; flex: 1; }
+
+.discordAuthorRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.discordAuthor { font-size: 0.78rem; font-weight: 800; color: #ffffff; }
+.discordTime { font-size: 0.64rem; color: #949ba4; }
+.discordText { margin-top: 2px; font-size: 0.85rem; font-weight: 700; line-height: 1.38; color: #f2f3f5; word-break: break-word; }
+
+.discordReactions {
+  margin-top: 5px;
+  display: flex;
+  gap: 5px;
+}
+
+.discordReactPill {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(88, 101, 242, 0.22);
+  border: 1px solid rgba(88, 101, 242, 0.6);
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: #dee0fc;
+}
+
+/* Layout 3: Diagonal Clash Split-Screen VS */
+.splitStage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+}
+
+.splitHalf {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 26px 64px 26px 18px;
+  text-align: center;
+  color: #ffffff;
+  position: relative;
+}
+
+@media (min-width: 720px) {
+  .splitHalf { padding: 26px 26px; }
+}
+
+.splitTopHalf {
+  padding-top: 78px;
+  border-bottom: 5px solid #111111;
+}
+
+.splitBottomHalf {
+  padding-bottom: 148px;
+}
+
+.splitLabel {
+  display: inline-block;
+  padding: 4px 13px;
+  border-radius: 6px;
+  background: #111111;
+  color: #fde047;
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.84rem;
+  font-weight: 900;
+  margin-bottom: 8px;
+  border: 2px solid #ffffff;
+}
+
+.splitText {
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: clamp(1.22rem, 5vw, 1.56rem);
+  font-weight: 900;
+  line-height: 1.28;
+  -webkit-text-stroke: 3.5px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #111111;
+  max-width: 320px;
+}
+
+.vsBadge {
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-9deg);
+  z-index: 12;
+  padding: 7px 20px;
+  border-radius: 12px;
+  background: #fde047;
+  color: #111111;
+  font-family: "Dela Gothic One", "Noto Sans JP", sans-serif;
+  font-size: 1.45rem;
+  font-weight: 900;
+  border: 4px solid #111111;
+  box-shadow: 5px 5px 0 #111111;
+  animation: agPop 320ms cubic-bezier(0.2, 1.5, 0.35, 1) both;
+}
+
+/* Layout 4: Japanese TV Breaking News Studio Ticker */
+.newsTickerTop {
+  position: absolute;
+  top: 66px;
+  left: 0;
+  right: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(90deg, #b91c1c 0%, #dc2626 100%);
+  color: #ffffff;
+  border-top: 3px solid #111111;
+  border-bottom: 3px solid #111111;
+  padding: 5px 12px;
+  gap: 8px;
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-weight: 900;
+  font-size: 0.82rem;
+}
+
+.newsTag {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #fde047;
+  color: #111111;
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+
+/* Layout 5: Dynamic Tilted Vertical Manga Panels */
+.mangaStrip {
+  width: 100%;
+  max-width: 332px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mangaPanel {
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 3.5px solid #111111;
+  box-shadow: 5px 5px 0 #111111;
+  color: #111111;
+  text-align: left;
+  animation: agPop 280ms cubic-bezier(0.2, 1.4, 0.35, 1) both;
+}
+
+.mangaPanel:nth-child(odd) { transform: rotate(-1.2deg); }
+.mangaPanel:nth-child(even) { transform: rotate(1.2deg); }
+
+.mangaPanelBadge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 900;
+  margin-bottom: 4px;
+}
+
+.mangaPanelCaption {
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: 0.96rem;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+/* Layout 6: High-Impact Editorial Punchline Quote */
+.quoteStage {
+  width: 100%;
+  max-width: 336px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.quoteSvgBg {
+  width: 136px;
+  height: 136px;
+}
+
+.quoteSvgBg :global(svg) {
+  width: 100%;
+  height: 100%;
+}
+
+.quoteBigText {
+  margin: 0;
+  font-family: "M PLUS Rounded 1c", "Noto Sans JP", sans-serif;
+  font-size: clamp(1.54rem, 6.4vw, 2.08rem);
+  font-weight: 900;
+  line-height: 1.28;
+  color: #fde047;
+  -webkit-text-stroke: 5.5px #111111;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 0 2px #ffffff) drop-shadow(0 5px 0 #111111);
+  word-break: keep-all;
+}
+
+/* Top Progress Bar & Bottom Red Scrubber */
+.progressBarRow {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  right: 10px;
+  z-index: 40;
+  display: flex;
+  gap: 4px;
+}
+
+.progressSegTrack {
+  flex: 1;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(17, 17, 20, 0.25);
+  overflow: hidden;
+  cursor: pointer;
+  padding: 0;
+  border: none;
+}
+
+.theme_discord-log .progressSegTrack { background: rgba(255, 255, 255, 0.26); }
+
+.progressSegFill {
+  height: 100%;
+  background: #ff0033;
+  border-radius: 999px;
+}
+
+.ytBottomScrubber {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 44;
+  pointer-events: none;
+}
+
+.ytBottomScrubberFill {
+  height: 100%;
+  background: #ff0033;
+}
+
+/* Tap Zones & Feedback */
+.tapZones {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 20% 60% 20%;
+}
+
+.tapZoneBtn {
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.tapZoneBtn:focus,
+.tapZoneBtn:focus-visible,
+.tapZoneBtn:active {
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+.unmuteBanner {
+  position: absolute;
+  top: 66px;
+  right: 14px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: #ff0033;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(255, 0, 51, 0.45);
+  cursor: pointer;
+}
+
+.likeBurst {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 38;
+  color: #ff0033;
+  pointer-events: none;
+  animation: heartBurst 720ms cubic-bezier(0.2, 1.4, 0.35, 1) forwards;
+}
+
+@keyframes heartBurst {
+  0% { transform: translate(-50%, -50%) scale(0.3) rotate(-14deg); opacity: 0; }
+  35% { transform: translate(-50%, -55%) scale(1.25) rotate(6deg); opacity: 1; }
+  100% { transform: translate(-50%, -95%) scale(1.55) rotate(0deg); opacity: 0; }
+}
+
+.pauseOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 36;
+  background: rgba(8, 10, 16, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  animation: pauseFadeIn 150ms ease-out both;
+}
+
+@keyframes pauseFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.pauseBadge {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(15, 16, 22, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: none;
+  outline: none;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.pausePillText {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  background: rgba(15, 16, 22, 0.78);
+  padding: 5px 12px;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
+.resumeFlash {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 37;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  background: rgba(15, 16, 22, 0.74);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: resumePop 420ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+@keyframes resumePop {
+  0% { opacity: 0.92; transform: translate(-50%, -50%) scale(0.86); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.36); }
+}
+
+.bgmStyleTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(253, 224, 71, 0.2);
+  color: #fde047;
+  font-weight: 800;
+  font-size: 0.68rem;
+}
+
+/* ==================== CLEAN 5-BUTTON ACTION RAIL ==================== */
+.actionRail {
+  position: absolute;
+  right: 10px;
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+}
+
+.railItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.railCircleBtn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: rgba(17, 17, 20, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.railCircleBtn:hover:not(:disabled) { transform: scale(1.07); }
+.railCircleBtn:disabled { opacity: 0.45; cursor: wait; }
+
+.railCircleActive {
+  background: #ff0033 !important;
+  color: #ffffff !important;
+  border-color: #ff0033 !important;
+}
+
+.railLabel {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(17, 17, 20, 0.78);
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+@media (min-width: 720px) {
+  .actionRail { position: static; padding-bottom: 8px; gap: 13px; }
+  .railCircleBtn {
+    width: 48px;
+    height: 48px;
+    background: var(--app-surface);
+    color: var(--app-ink);
+    border: 1px solid var(--app-border);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+  }
+  .railLabel { padding: 0; background: transparent; color: var(--app-ink-soft); }
+}
+
+.spinIcon { animation: spinAnim 1s linear infinite; }
+@keyframes spinAnim { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* ==================== BOTTOM CHANNEL & REAL VIEW METADATA ==================== */
+.bottomMeta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 36px 66px calc(15px + env(safe-area-inset-bottom, 0px)) 14px;
+  background: linear-gradient(180deg, transparent 0%, rgba(14, 14, 18, 0.8) 54%, rgba(14, 14, 18, 0.95) 100%);
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+@media (min-width: 720px) {
+  .bottomMeta { padding: 36px 16px 15px 16px; }
+}
+
+.channelRow { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+.channelAvatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--sc-accent, #ff0033);
+  color: var(--sc-accent-ink, #ffffff);
+  font-weight: 900;
+  font-size: 0.78rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+}
+
+.channelHandle { font-size: 0.8rem; font-weight: 800; color: #ffffff; }
+
+.voiceBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.shortTitleLine {
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1.32;
+  color: #ffffff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.audioTickerRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 0.71rem;
+  color: rgba(255, 255, 255, 0.86);
+  font-weight: 600;
+}
+
+.beatBars { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 13px; }
+.beatBar { width: 2.5px; border-radius: 999px; background: #fde047; animation: beatJump 0.42s ease-in-out infinite alternate; }
+.beatBar:nth-child(2) { animation-delay: 0.14s; }
+.beatBar:nth-child(3) { animation-delay: 0.28s; }
+.beatBar:nth-child(4) { animation-delay: 0.08s; }
+.stagePaused .beatBar, .stagePaused .videoCanvasRoot :global(*) { animation-play-state: paused !important; }
+@keyframes beatJump { 0% { height: 3px; } 100% { height: 13px; } }
+
+/* Loading / Empty States */
+.centerState {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 24px;
+  text-align: center;
+  background: var(--app-bg);
+  color: var(--app-ink);
+}
+
+.loadingOrb {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 3.5px solid rgba(128, 128, 128, 0.22);
+  border-top-color: #ff0033;
+  animation: spinAnim 0.8s linear infinite;
+}
+
+.stateTitle { margin: 0; font-family: var(--font-display); font-size: 1.04rem; font-weight: 800; }
+.stateSub { margin: 0; font-size: 0.82rem; opacity: 0.78; max-width: 280px; line-height: 1.55; }
+.stateBtnRow { display: flex; gap: 10px; margin-top: 6px; }
+.statePrimaryBtn { padding: 9px 16px; border-radius: 999px; border: none; background: #ff0033; color: #ffffff; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+.stateGhostBtn { padding: 9px 16px; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+
+@media (max-width: 640px) {
+  .topBarInner { width: calc(100% - 16px); min-height: 48px; gap: 6px; }
+  .backBtnText, .brandSub { display: none; }
+  .backBtn { padding: 0 9px; }
+  .brandTitle { font-size: 0.86rem; }
+  .modeTabBtn { padding: 0 9px; font-size: 0.74rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .videoCanvasRoot :global(*), .beatBar, .layerEntering, .layerExiting, .viralTelop { animation: none !important; }
+}
+
+
+/* ==================== FREEFORM STUDIO STAGE (ZERO TEMPLATE CHROME) ==================== */
+.freeformCanvasWrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  transform-origin: center center;
+}
+
+.freeformCanvasWrap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.videoCanvasRoot :global(.anim-slide-u) { transform-box: fill-box; transform-origin: center; animation: agSlideU 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.videoCanvasRoot :global(.anim-flicker) { animation: agFlicker 2.4s steps(2, end) infinite; }
+.videoCanvasRoot :global(.anim-sway) { transform-box: fill-box; transform-origin: top center; animation: agSway 2.6s ease-in-out infinite alternate; }
+.videoCanvasRoot :global(.anim-zoom-slow) { transform-box: fill-box; transform-origin: center; animation: agZoomSlow 4.5s ease-out forwards; }
+.videoCanvasRoot :global(.anim-beat) { transform-box: fill-box; transform-origin: center; animation: agBeat var(--beat-dur, 0.48s) ease-out infinite; }
+
+@keyframes agSlideU { 0% { transform: translateY(38px); opacity: 0; } 100% { transform: translateY(0); opacity: 1; } }
+@keyframes agFlicker { 0%, 92%, 100% { opacity: 1; } 94% { opacity: 0.45; } 96% { opacity: 0.9; } 98% { opacity: 0.6; } }
+@keyframes agSway { 0% { transform: rotate(-4deg); } 100% { transform: rotate(4deg); } }
+@keyframes agZoomSlow { 0% { transform: scale(1); } 100% { transform: scale(1.09); } }
+@keyframes agBeat { 0% { transform: scale(1.07); } 35% { transform: scale(0.99); } 100% { transform: scale(1); } }
+
+.freeformSubWrap {
+  position: absolute;
+  left: 14px;
+  right: 68px;
+  bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+  z-index: 16;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.freeformSubText {
+  max-width: 100%;
+  text-align: center;
+  line-height: 1.32;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  animation: telopPopIn 180ms cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+
+.sub_cinema .freeformSubText {
+  font-family: "Noto Serif CJK JP", "Hiragino Mincho ProN", serif;
+  font-size: clamp(0.94rem, 3.8vw, 1.12rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+  background: rgba(6, 8, 14, 0.64);
+  backdrop-filter: blur(4px);
+  padding: 6px 14px;
+  border-radius: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.sub_variety .freeformSubText {
+  font-size: clamp(1.16rem, 5vw, 1.44rem);
+  font-weight: 900;
+  color: #fde047;
+  -webkit-text-stroke: 5px #111111;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #111111, 0 5px 14px rgba(0, 0, 0, 0.55);
+}
+
+.sub_manga .freeformSubText {
+  font-size: clamp(0.98rem, 4.1vw, 1.16rem);
+  font-weight: 900;
+  color: #111111;
+  background: #ffffff;
+  border: 2.5px solid #111111;
+  padding: 6px 13px;
+  border-radius: 10px;
+  box-shadow: 3px 3px 0 #111111;
+}
+
+.sub_minimal .freeformSubText {
+  font-size: clamp(0.98rem, 4.1vw, 1.18rem);
+  font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.95);
+}
+
+.thumbPngImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  z-index: 1;
+}

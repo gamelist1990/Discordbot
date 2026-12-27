@@ -25,3 +25,10 @@ assets/youtube/youtube-cookies.json
 config.json.backup-*
 test-results/
 node_modules
+assets/youtube/youtube-cookies.txt
+__pycache__/
+*.pyc
+*.bak*
+*.before-*
+*.staged-*
+deno.lock

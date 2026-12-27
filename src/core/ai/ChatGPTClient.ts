@@ -1,3 +1,5 @@
+import { DiscordAnswer, DiscordAnswerError, DISCORD_ANSWER_INSTRUCTION } from './DiscordAnswer.js';
+import { responseModel, ResponseModelError, type ResponseModel } from './ResponseModel.js';
 // src/core/ai/ChatGPTClient.ts
 import { staffGemmaPrefixProof, type StaffGemmaPrefixScope } from './StaffGemmaPrefixScope.js';
 import { extractTextFormToolCall } from './TextFormToolCall.js';
@@ -47,12 +49,29 @@ export function prefillTimingOf(value: unknown): PrefillTiming | null {
     return { tokens, elapsedMs, tokensPerSecond };
 }
 
+// Only initial pure-text turns can share a prefix with a prior Discord turn.
+function isScopedNativeTextInput(input: unknown): boolean {
+    if (typeof input === 'string') return true;
+    if (!Array.isArray(input)) return false;
+    return input.every(item => !!item && typeof item === 'object' &&
+        (item.type === undefined || item.type === 'message') &&
+        (typeof item.content === 'string' || (Array.isArray(item.content) &&
+            item.content.every((part: any) => part?.type === 'input_text' || part?.type === 'output_text'))));
+}
+
 export interface ChatOptions {
     model?: ModelSelectionInput;
     strictModel?: boolean;
+    /** Route-specific, explicitly configured equivalents of the requested model ID. */
+    modelAliases?: Readonly<Record<string, readonly string[]>>;
+    onResponseModel?: (model: ResponseModel) => void;
+    /** Commit a Discord answer only after a completed, unambiguous final round. */
+    discordAnswer?: true | { searchEvidence: string };
+    statefulResponses?: boolean;
+    responseJsonFormat?: boolean;
     fallbackOnLimitOnly?: boolean;
     level?: 0 | 1 | 2 | 3;
-    reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high';
+    reasoningEffort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
     /** llama.cpp 等のサーバーへそのまま渡す chat template 引数（例: { enable_thinking: false }）。 */
     chatTemplateKwargs?: Record<string, unknown>;
     temperature?: number;
@@ -79,9 +98,15 @@ export interface ChatOptions {
     completeAfterTools?: (results: Array<{ name: string; output: string }>) => string | undefined;
     /** Hold each turn's text until complete; tool-turn prose is narration. */
     suppressToolTurnText?: boolean;
+    /** Require native function calls on effectful Responses API turns. */
+    nativeToolsOnly?: boolean;
+    /** Do not commit text or tool calls for a truncated/unterminated Responses stream. */
+    requireCompletedResponse?: boolean;
     /** Shared between initial, tool continuation, and the caller's one recovery. */
     requestBudget?: ModelRequestBudget;
     maxToolRounds?: number;
+    responseContextTokens?: number;
+    responseTextAccepted?: (text: string) => boolean;
     maxRateLimitRounds?: number;
     disableTools?: boolean;
     allowedToolNames?: readonly string[];
@@ -97,6 +122,9 @@ export interface ChatOptions {
 }
 
 export class AIRequestBudgetError extends Error {}
+class ResponseStreamFailedError extends Error {
+    constructor() { super('Model response failed'); }
+}
 export class ModelRequestBudget {
     private count = 0;
     constructor(private readonly limit: number) {}
@@ -134,6 +162,7 @@ export interface ChatGPTClientOptions {
     defaultModel?: string;
     proxyEndpoints?: string[];
     rateLimitMaxWaitMs?: number;
+    suppressContentDiagnostics?: boolean;
 }
 
 export interface AvailableModel {
@@ -187,12 +216,29 @@ export type ResponseApiStreamDelta = {
     generatedSeconds?: number;
 };
 
+interface ModelRoute {
+    auth: ClientAuth;
+    model: string;
+}
+
+interface ResponseTurn {
+    answer?: DiscordAnswer;
+    route?: ModelRoute;
+    calls: Set<string>;
+}
+
+function isFinalResponseMessage(item: {type?: unknown; phase?: unknown; role?: unknown} | undefined): boolean {
+    return item?.type === 'message' && (item.role === undefined || item.role === 'assistant')
+        && (item.phase === undefined || item.phase === null || item.phase === 'final_answer');
+}
+
 interface ResponseFunctionCallItem {
     id?: string;
     outputIndex?: number;
     callId: string;
     name: string;
     arguments: string;
+    complete?: boolean;
 }
 
 /** Chat Completions レスポンスから利用統計を取り出す（実測: cached は prompt_tokens_details、生成時間は timings.predicted_ms）。 */
@@ -230,6 +276,51 @@ export function estimatePromptTokensFromPayload(payload: unknown): number {
     } catch { return 0; }
 }
 
+/** Approximate context usage including tool schemas; binary media is counted separately. */
+function responseContextSize(value: unknown): number {
+    let media = 0;
+    const json = JSON.stringify(value, (key, entry) => {
+        if ((key === 'image_url' || key === 'video_url') && typeof entry === 'string') {
+            media += key === 'video_url' ? 8192 : 2048;
+            return '';
+        }
+        return entry;
+    }) ?? '';
+    let tokens = media;
+    for (const ch of json) tokens += ch.codePointAt(0)! < 128 ? 0.4 : 1;
+    return Math.ceil(tokens);
+}
+
+function fitResponseContext(input: any[], tools: OpenAITool[], window: number, requested: number) {
+    const overhead = responseContextSize(tools) + 2048;
+    const target = window - overhead - Math.min(requested, 8192);
+    let fitted = input;
+    if (responseContextSize(fitted) > target) {
+        // Keep the original messages, function call IDs/arguments and the most recent results.
+        // Only evict old model reasoning and shorten old tool output when there is real pressure.
+        let latestCall = -1;
+        for (let i = fitted.length - 1; i >= 0; i--) {
+            if (fitted[i]?.type === 'function_call') { latestCall = i; break; }
+        }
+        if (latestCall >= 0) {
+            fitted = fitted.filter((item, i) => i >= latestCall || item?.type !== 'reasoning');
+            for (const limit of [12000, 4000, 1200]) {
+                if (responseContextSize(fitted) <= target) break;
+                const latestOutput = fitted.findLastIndex(item => item?.type === 'function_call_output');
+                fitted = fitted.map((item, i) => {
+                    if (i >= latestOutput || item?.type !== 'function_call_output' ||
+                        typeof item.output !== 'string' || item.output.length <= limit) return item;
+                    return { ...item, output: item.output.slice(0, Math.floor(limit * 0.75))
+                        + '\n[古いツール結果をコンテキスト管理のため短縮]\n' + item.output.slice(-Math.floor(limit * 0.25)) };
+                });
+            }
+        }
+    }
+    const available = window - overhead - responseContextSize(fitted);
+    if (available < 1024) throw new AIRequestBudgetError('Response context window exhausted');
+    return { input: fitted, maxTokens: Math.min(requested, available) };
+}
+
 export class ChatGPTClient {
     public static readonly Model = ChatGPTModel;
     private static readonly DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
@@ -240,6 +331,7 @@ export class ChatGPTClient {
     private readonly defaultModel: string;
     private readonly proxyEndpoints: string[];
     private readonly rateLimitMaxWaitMs: number;
+    private readonly suppressContentDiagnostics: boolean;
     private readonly tools: Map<string, { definition: OpenAITool; handler: ToolHandler }> = new Map();
     private toolContext: any = null;
     private readonly progress = new AsyncLocalStorage<AIProgressGuard>();
@@ -265,6 +357,7 @@ export class ChatGPTClient {
         this.defaultModel = defaultModel;
         this.proxyEndpoints = proxyEndpoints.filter((entry) => entry !== this.apiEndpoint);
         this.rateLimitMaxWaitMs = Math.max(15_000, Math.round(rateLimitMaxWaitMs));
+        this.suppressContentDiagnostics = options.suppressContentDiagnostics === true;
     }
 
     public registerTool(definition: OpenAITool, handler: ToolHandler): void {
@@ -311,7 +404,7 @@ export class ChatGPTClient {
 
             return models;
         } catch (error) {
-            console.error('Failed to load model list from OpenAI-compatible endpoint:', error);
+            if (!this.suppressContentDiagnostics) console.error('Failed to load model list from OpenAI-compatible endpoint:', error);
             return cached?.models ?? [];
         }
     }
@@ -325,6 +418,9 @@ export class ChatGPTClient {
     public async resolveModelCandidates(options?: ChatOptions, authOverride?: ClientAuth): Promise<string[]> {
         const auth = authOverride || this.resolveAuth(options);
         const preferredModels = this.normalizeModelSelections(options?.model);
+        if (options?.strictModel) {
+            return [...new Set(preferredModels.length ? preferredModels : this.normalizeModelSelections(this.defaultModel))];
+        }
         const availableModels = await this.getAvailableModels(auth);
         const candidates: string[] = [];
 
@@ -344,13 +440,6 @@ export class ChatGPTClient {
 
         for (const preferredModel of preferredModels) {
             pushCandidate(preferredModel);
-        }
-
-        if (options?.strictModel) {
-            if (candidates.length === 0 && this.defaultModel) {
-                pushCandidate(this.defaultModel);
-            }
-            return candidates;
         }
 
         if (this.defaultModel && (availableModels.length === 0 || availableModels.includes(this.defaultModel) || candidates.length === 0)) {
@@ -399,8 +488,17 @@ export class ChatGPTClient {
         options?: ChatOptions,
         toolRound = 0
     ): Promise<void> {
+        const turn: ResponseTurn = { calls: new Set() };
+        if (options?.discordAnswer) {
+            turn.answer = new DiscordAnswer();
+            if (typeof options.discordAnswer === 'object') {
+                turn.answer.addToolOutput('web_search', options.discordAnswer.searchEvidence);
+            }
+            options = { ...options, requireCompletedResponse: true, suppressToolTurnText: true };
+        }
         return runAIRequestWithPriority(options?.priority, () =>
-            this.withProgress(() => this.streamResponseInternal(messages, onDeltaReceive, options, toolRound, 0), () => {
+            this.withProgress(() => this.streamResponseInternal(messages, onDeltaReceive, options, toolRound, 0, turn), () => {
+                if (turn.answer) throw new AIRequestBudgetError('AI tool loop stopped');
                 onDeltaReceive({ type: 'text', text: '\n\n' + (this.progress.getStore()?.stopMessage ?? AI_LOOP_STOP_MESSAGE) });
             }));
     }
@@ -440,11 +538,12 @@ export class ChatGPTClient {
         messages: OpenAIChatCompletionMessage[],
         options: ChatOptions | undefined,
         toolRound: number,
-        rateLimitRound: number
+        rateLimitRound: number,
+        route?: ModelRoute,
     ): Promise<OpenAIChatCompletionResponse> {
         this.throwIfAborted(options?.signal);
 
-        const authCandidates = this.resolveAuthCandidates(options);
+        const authCandidates = route ? [route.auth] : this.resolveAuthCandidates(options);
         if (authCandidates.length === 0) {
             throw new Error('No compatible model could be resolved from the configured endpoint.');
         }
@@ -453,13 +552,14 @@ export class ChatGPTClient {
         const rateLimitWaits: RateLimitWaitInfo[] = [];
 
         for (const auth of authCandidates) {
-            const modelCandidates = await this.resolveModelCandidates(options, auth);
+            const modelCandidates = route ? [route.model] : await this.resolveModelCandidates(options, auth);
             if (modelCandidates.length === 0) {
                 continue;
             }
 
             const client = this.createClient(auth);
             for (const model of modelCandidates) {
+                let executedTools = false;
                 try {
                     const payload = this.buildRequestPayload(messages, options, model, false, Array.from(this.tools.values()).map(tool => tool.definition), toolRound);
                     this.notifyPrefillStart(options, toolRound, payload);
@@ -469,17 +569,22 @@ export class ChatGPTClient {
                     );
                     this.throwIfAborted(options?.signal);
                     const typedResponse = response as unknown as OpenAIChatCompletionResponse;
-                    this.recordUsage(options, model, chatUsageOf(typedResponse));
+                    const identity = this.checkResponseModel(options, model, [typedResponse.model]);
+                    this.recordUsage(options, identity.state === 'unreported' ? 'unverified' : identity.reported, chatUsageOf(typedResponse));
 
                     const toolCalls = typedResponse.choices[0]?.message?.tool_calls ?? [];
                     if (toolCalls.length > 0) {
+                        if (options?.disableTools || toolRound >= (options?.maxToolRounds ?? Infinity)) {
+                            throw new AIRequestBudgetError('unexpected or excessive tool calls');
+                        }
                         this.progress.getStore()?.assertToolsAllowed();
+                        executedTools = true;
                         const nextMessages = await this.executeToolCalls(toolCalls, messages, options, toolRound + 1);
                         const completed = this.completedToolAnswer(options, toolCalls, nextMessages);
                         if (completed !== undefined) return {
                             ...typedResponse, choices: [{ index: 0, message: { role: 'assistant', content: completed }, finish_reason: 'stop' }],
                         };
-                        return this.sendMessageInternal(nextMessages, options, toolRound + 1, 0);
+                        return await this.sendMessageInternal(nextMessages, options, toolRound + 1, 0, {auth, model});
                     }
 
                     for (const choice of typedResponse.choices) {
@@ -491,7 +596,8 @@ export class ChatGPTClient {
                     return typedResponse;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
+                    if (executedTools || error instanceof ResponseModelError || error instanceof AIProgressStalledError
+                        || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     const rateLimitInfo = this.buildRateLimitWaitInfo(error, options, auth.apiEndpoint, model);
                     if (rateLimitInfo) {
@@ -508,7 +614,7 @@ export class ChatGPTClient {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
-            return this.sendMessageInternal(messages, options, toolRound, rateLimitRound + 1);
+            return this.sendMessageInternal(messages, options, toolRound, rateLimitRound + 1, route);
         }
 
         throw lastError instanceof Error
@@ -521,11 +627,12 @@ export class ChatGPTClient {
         onChunkReceive: (chunk: OpenAIChatCompletionChunk) => void,
         options: ChatOptions | undefined,
         toolRound: number,
-        rateLimitRound: number
+        rateLimitRound: number,
+        route?: ModelRoute,
     ): Promise<void> {
         this.throwIfAborted(options?.signal);
 
-        const authCandidates = this.resolveAuthCandidates(options);
+        const authCandidates = route ? [route.auth] : this.resolveAuthCandidates(options);
         if (authCandidates.length === 0) {
             throw new Error('No compatible model could be resolved from the configured endpoint.');
         }
@@ -537,16 +644,18 @@ export class ChatGPTClient {
         const rateLimitWaits: RateLimitWaitInfo[] = [];
 
         for (const auth of authCandidates) {
-            const modelCandidates = await this.resolveModelCandidates(options, auth);
+            const modelCandidates = route ? [route.model] : await this.resolveModelCandidates(options, auth);
             if (modelCandidates.length === 0) {
                 continue;
             }
 
             const client = this.createClient(auth);
             for (const model of modelCandidates) {
+                let executedTools = false;
                 const toolCallsBuffer: Map<number, ToolCallBufferItem> = new Map();
                 const protocol = new ToolProtocolTextFilter();
                 let pendingText = '';
+                const reportedModels = new Set<string>();
                 let lastChunk: OpenAIChatCompletionChunk | undefined;
                 let emittedChunk = false;
                 let emittedText = false;
@@ -575,6 +684,7 @@ export class ChatGPTClient {
                         emittedChunk = true;
 
                         const typedChunk = chunk as OpenAIChatCompletionChunk;
+                        if (typeof typedChunk.model === 'string') reportedModels.add(typedChunk.model);
                         lastChunk = typedChunk;
                         const strataPrefill = ChatGPTClient.strataPrefillOf(chunk);
                         if (strataPrefill) this.notifyPrefillProgress(options, toolRound, strataPrefill);
@@ -612,6 +722,7 @@ export class ChatGPTClient {
                         onChunkReceive(typedChunk);
                     }
 
+                    this.checkResponseModel(options, model, [...reportedModels]);
                     const tail = protocol.finish();
                     if (tail) {
                         emittedText = true;
@@ -621,7 +732,9 @@ export class ChatGPTClient {
                             choices: [{ index: 0, delta: { content: tail }, finish_reason: null }] });
                     }
                     if (toolCallsBuffer.size > 0) {
+                        if (!toolDefinitions.length) throw new AIRequestBudgetError('unexpected tool calls');
                         this.progress.getStore()?.assertToolsAllowed();
+                        executedTools = true;
                         const nextMessages = await this.executeToolCallsFromBuffer(toolCallsBuffer, messages, options, toolRound + 1);
                         const completed = this.completedToolAnswer(options, Array.from(toolCallsBuffer.values()).map(call => ({
                             id: call.id || '', type: 'function' as const, function: { name: call.name || '', arguments: call.arguments },
@@ -632,7 +745,7 @@ export class ChatGPTClient {
                             flushUsage();
                             return;
                         }
-                        await this.streamMessageInternal(nextMessages, onChunkReceive, options, toolRound + 1, 0);
+                        await this.streamMessageInternal(nextMessages, onChunkReceive, options, toolRound + 1, 0, {auth, model});
                     } else if (this.progress.getStore()?.stalled && !emittedText) {
                         throw new AIProgressStalledError();
                     } else if (this.forcedToolForRound(options, toolDefinitions, toolRound)) {
@@ -648,7 +761,8 @@ export class ChatGPTClient {
                     return;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
+                    if (executedTools || error instanceof ResponseModelError || error instanceof AIProgressStalledError
+                        || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     if (emittedChunk) {
                         break;
@@ -669,7 +783,7 @@ export class ChatGPTClient {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
-            return this.streamMessageInternal(messages, onChunkReceive, options, toolRound, rateLimitRound + 1);
+            return this.streamMessageInternal(messages, onChunkReceive, options, toolRound, rateLimitRound + 1, route);
         }
 
         throw lastError instanceof Error
@@ -683,24 +797,28 @@ export class ChatGPTClient {
         options: ChatOptions | undefined,
         toolRound: number,
         rateLimitRound: number,
+        turn: ResponseTurn,
         previousResponseId?: string,
-        responseInput?: any[]
+        responseInput?: any[],
+        recovery = 0,
+        finalizeOnly = false,
+        replayInput?: any[],
     ): Promise<void> {
         this.throwIfAborted(options?.signal);
 
-        const authCandidates = this.resolveAuthCandidates(options);
+        const authCandidates = turn.route ? [turn.route.auth] : this.resolveAuthCandidates(options);
         if (authCandidates.length === 0) {
             throw new Error('No compatible model could be resolved from the configured endpoint.');
         }
 
-        const toolDefinitions = options?.disableTools || toolRound >= (options?.maxToolRounds ?? Infinity)
+        const toolDefinitions = finalizeOnly || options?.disableTools || toolRound >= (options?.maxToolRounds ?? Infinity)
             ? [] : Array.from(this.tools.values()).map(tool => tool.definition)
                 .filter(tool => !options?.allowedToolNames || options.allowedToolNames.includes(tool.function.name));
         let lastError: unknown = null;
         const rateLimitWaits: RateLimitWaitInfo[] = [];
 
         for (const auth of authCandidates) {
-            const modelCandidates = await this.resolveModelCandidates(options, auth);
+            const modelCandidates = turn.route ? [turn.route.model] : await this.resolveModelCandidates(options, auth);
             if (modelCandidates.length === 0) {
                 continue;
             }
@@ -708,12 +826,22 @@ export class ChatGPTClient {
             for (const model of modelCandidates) {
                 let emittedDelta = false;
                 let emittedText = false;
+                let executedTools = false;
 
                 try {
-                    const currentInput = responseInput ?? this.convertChatMessagesToResponseInput(messages);
+                    let currentInput = responseInput ?? this.convertChatMessagesToResponseInput(messages);
+                    let requestOptions = (recovery === 1 || (finalizeOnly && recovery > 1)) && options ? { ...options, reasoningEffort: 'none' as const,
+                        chatTemplateKwargs: { ...options.chatTemplateKwargs, enable_thinking: false },
+                        ...(finalizeOnly ? {maxTokens: Math.min(options.maxTokens ?? 2048, 2048)} : {}) } : options;
+                    if (requestOptions?.responseContextTokens) {
+                        const fitted = fitResponseContext(currentInput, toolDefinitions, requestOptions.responseContextTokens,
+                            requestOptions.maxTokens ?? 1024);
+                        currentInput = fitted.input;
+                        requestOptions = { ...requestOptions, maxTokens: fitted.maxTokens };
+                    }
                     const payload = this.buildResponseApiPayload(
                         currentInput,
-                        options,
+                        requestOptions,
                         model,
                         toolDefinitions,
                         previousResponseId,
@@ -734,24 +862,22 @@ export class ChatGPTClient {
                     let firstContentReceived = false;
                     // Strata's Ornith XML-template begins inside a think block but streams
                     // every token as content. Split it here until Strata sends native reasoning.
-                    const thinkingStream = options?.chatTemplateKwargs?.enable_thinking === true
+                    const thinkingStream = requestOptions?.chatTemplateKwargs?.enable_thinking === true
                         && /ornith/i.test(model) ? new ThinkingStreamDemux() : null;
                     let pendingText = '';
+                    let usage: Extract<ResponseApiStreamDelta, {type: 'usage'}> | undefined;
                     let announcedAnswer = false;
                     const deliverDelta = (delta: ResponseApiStreamDelta): void => {
                         if (toolRound > 0 && delta.type !== 'usage' && !firstContentReceived) {
                             firstContentReceived = true;
                             this.debugToolCall('continuation-first-delta', {round: toolRound, waitMs: Date.now() - requestStarted, type: delta.type});
                         }
-                        if (delta.type === 'text' && delta.text.trim()) emittedText = true;
-                        if (delta.type !== 'usage') this.progress.getStore()?.observe(delta.text, delta.type);
                         if (delta.type === 'usage') {
-                            this.recordUsage(options, model, {
-                                inputTokens: delta.inputTokens, outputTokens: delta.outputTokens,
-                                cachedTokens: delta.cachedInputTokens ?? null,
-                                generatedSeconds: delta.generatedSeconds,
-                            });
+                            usage = delta;
+                            return;
                         }
+                        if (delta.type === 'text' && delta.text.trim()) emittedText = true;
+                        this.progress.getStore()?.observe(delta.text, delta.type);
                         emittedDelta = true;
                         if (options?.suppressToolTurnText && delta.type === 'text') {
                             pendingText += delta.text;
@@ -763,11 +889,41 @@ export class ChatGPTClient {
                     };
                     const result = await this.streamResponseApiPayload(auth, payload, (delta) => {
                         for (const item of thinkingStream ? thinkingStream.push(delta) : [delta]) deliverDelta(item);
-                    }, options?.signal, (call, complete) => this.notifyToolCallDelta(options, call, toolRound + 1, complete),
+                    }, options?.signal, (call, complete) => {
+                        if (!turn.answer || toolDefinitions.some(tool => tool.function.name === call.name)) {
+                            this.notifyToolCallDelta(options, call, toolRound + 1, complete);
+                        }
+                    },
                     progress => this.notifyPrefillProgress(options, toolRound, progress),
                     timings => this.notifyPrefillTiming(options, toolRound, timings),
-                    model === 'Gemma-4-E4B-it-QAT-Native' ? options?.staffGemmaPrefixScope : undefined,
-                    Boolean(options?.requestBudget));
+                    toolRound === 0 && !previousResponseId &&
+                    (model === 'Gemma-4-E4B-it-QAT-Native' || model === 'NVIDIA-Nemotron-3.5-Bolt-E4B') &&
+                    isScopedNativeTextInput(payload.input) ? options?.staffGemmaPrefixScope : undefined,
+                     Boolean(options?.requestBudget), options?.requireCompletedResponse).catch(error => {
+                        if (options?.responseContextTokens && recovery < 2 && error instanceof Error
+                            && error.message === 'Model response ended without a completed event') return null;
+                        throw error;
+                    });
+                    if (result === null) {
+                        // After tools, an uncommitted stream may not authorize more tool calls.
+                        turn.route ??= { auth, model };
+                        const recoveringAnswer = Boolean(turn.answer && toolRound > 0 && replayInput);
+                        const retryInput = recoveringAnswer
+                            ? replayInput!.filter(item => item?.type !== 'reasoning') : replayInput ?? currentInput;
+                        return this.streamResponseInternal(messages, onDeltaReceive, options,
+                            toolRound, 0, turn, undefined, retryInput, recovery + 1, finalizeOnly || recoveringAnswer,
+                            replayInput ? retryInput : undefined);
+                    }
+                    const identity = this.checkResponseModel(options, model, result.reportedModels);
+                    if (usage) {
+                        this.recordUsage(options, identity.state === 'verified' || identity.state === 'alias'
+                            ? identity.reported : 'unverified', {
+                            inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+                            cachedTokens: usage.cachedInputTokens ?? null, generatedSeconds: usage.generatedSeconds,
+                        });
+                        onDeltaReceive(usage);
+                    }
+                    turn.route ??= { auth, model };
                     for (const item of thinkingStream?.finish() ?? []) deliverDelta(item);
                     this.throwIfAborted(options?.signal);
 
@@ -777,13 +933,38 @@ export class ChatGPTClient {
                     const converted = this.textFormToolCall(result, pendingText, toolDefinitions, toolRound, options);
                     const functionCalls = converted ? [converted.call] : result.functionCalls;
                     const outputItems = converted ? converted.outputItems : result.outputItems;
-                    const bufferedAnswer = converted ? converted.remainingText : pendingText;
+                    const draft = converted ? converted.remainingText : pendingText;
+                    const bufferedAnswer = turn.answer && !functionCalls.length
+                        ? (result.ambiguousText ? '' : turn.answer.finish(draft) ?? '') : draft;
 
                     const requiredTool = this.forcedToolForRound(options, toolDefinitions, toolRound);
-                    if (requiredTool && functionCalls.length === 0) {
+                    if (options?.responseContextTokens && !functionCalls.length &&
+                        (!bufferedAnswer.trim() || result.hasToolProtocol || requiredTool ||
+                            (options.responseTextAccepted && !options.responseTextAccepted(bufferedAnswer)))) {
+                        if (recovery < 2) return this.streamResponseInternal(messages, onDeltaReceive, options,
+                            toolRound, 0, turn, undefined, [...(replayInput ?? currentInput), {role: 'system',
+                                content: turn.answer && !requiredTool ? DISCORD_ANSWER_INSTRUCTION
+                                    : '取得済みの結果を保持し、未完了の作業を続けてください。実行済みの操作を繰り返さないでください。'}],
+                            recovery + 1, Boolean(turn.answer && !requiredTool));
+                        if (!requiredTool) {
+                            if (turn.answer) throw new DiscordAnswerError();
+                            throw new Error('Model completed without a usable answer after recovery');
+                        }
+                    }
+                    if (requiredTool && (functionCalls.length === 0 || (options?.requireCompletedResponse
+                        && !functionCalls.some(call => call.name === requiredTool)))) {
                         throw new Error(`Required tool was not called: ${requiredTool}`);
                     }
 
+                    if (turn.answer && !functionCalls.length && (result.hasToolProtocol || !bufferedAnswer)) {
+                        // Retry the final writer, never the already executed tools.
+                        if (options?.responseJsonFormat && !finalizeOnly && recovery < 2) {
+                            return this.streamResponseInternal(messages, onDeltaReceive, options, toolRound, 0,
+                                turn, undefined, [...(replayInput ?? currentInput),
+                                    {role: 'system', content: DISCORD_ANSWER_INSTRUCTION}], recovery + 1, true);
+                        }
+                        throw new DiscordAnswerError();
+                    }
                     // XML-only tool turns are not executable calls, but their preceding
                     // prose is still narration. Never release it to a live preview.
                     if (options?.suppressToolTurnText && !functionCalls.length
@@ -793,7 +974,7 @@ export class ChatGPTClient {
 
                     if (functionCalls.length > 0) {
                         if (!toolDefinitions.length || toolRound >= (options?.maxToolRounds ?? Infinity) ||
-                            (options?.requestBudget && functionCalls.length > 3)) {
+                            (options?.requestBudget && !options.responseContextTokens && functionCalls.length > 3)) {
                             throw new AIRequestBudgetError('unexpected or excessive tool calls');
                         }
                         this.progress.getStore()?.assertToolsAllowed();
@@ -806,7 +987,15 @@ export class ChatGPTClient {
                                 arguments: this.debugPreview(call.arguments),
                             })),
                         });
+                        if (functionCalls.some(call => turn.calls.has(call.callId))) {
+                            throw new AIRequestBudgetError('Model repeated an existing tool call ID');
+                        }
+                        for (const call of functionCalls) turn.calls.add(call.callId);
+                        executedTools = true;
                         const toolOutputs = await this.executeResponseFunctionCalls(functionCalls, options, toolRound + 1);
+                        for (const [index, call] of functionCalls.entries()) {
+                            turn.answer?.addToolOutput(call.name, String(toolOutputs[index]?.output ?? ''));
+                        }
                         if (toolOutputs.length > 0) {
                             const completed = options?.completeAfterTools?.(functionCalls.map((call, index) => ({
                                 name: call.name, output: String(toolOutputs[index]?.output ?? ''),
@@ -819,8 +1008,12 @@ export class ChatGPTClient {
                             // function_call名を復元できない。SDKが返した出力項目を含む
                             // 完全な会話入力を再送し、call_id/nameの対応を確実に保つ。
                             const continuationInput = [
-                                ...currentInput,
-                                ...outputItems,
+                                ...(replayInput ?? currentInput),
+                                ...outputItems.filter(item => !turn.answer || (item?.type !== 'message' && item?.type !== 'function_call')),
+                                ...(turn.answer ? functionCalls.map(call => ({
+                                    type: 'function_call', id: call.id, call_id: call.callId, name: call.name,
+                                    arguments: call.arguments, status: 'completed',
+                                })) : []),
                                 ...toolOutputs,
                             ];
                             this.debugToolCall('continuation', {
@@ -834,7 +1027,11 @@ export class ChatGPTClient {
                                 options,
                                 toolRound + 1,
                                 0,
-                                undefined,
+                                turn,
+                                options?.statefulResponses ? result.responseId ?? undefined : undefined,
+                                options?.statefulResponses && result.responseId ? toolOutputs : continuationInput,
+                                0,
+                                false,
                                 continuationInput,
                             );
                         }
@@ -850,7 +1047,27 @@ export class ChatGPTClient {
                     return;
                 } catch (error) {
                     this.throwIfAborted(options?.signal);
-                    if (error instanceof AIProgressStalledError || error instanceof AIRequestBudgetError) throw error;
+                    // A rejected response ID is safe to retry with the in-memory transcript:
+                    // no tool was dispatched by this continuation.
+                    const status = this.extractErrorStatus(error);
+                    if (previousResponseId && replayInput && !emittedDelta && !executedTools &&
+                        (status === 400 || status === 404) &&
+                        /previous.response.id|previous response|response not found/i.test(error instanceof Error ? error.message : '')) {
+                        return this.streamResponseInternal(messages, onDeltaReceive, options, toolRound,
+                            rateLimitRound, turn, undefined, replayInput, recovery, finalizeOnly);
+                    }
+                    if (turn.answer && toolRound > 0 && replayInput && !executedTools && recovery === 0
+                        && error instanceof ResponseStreamFailedError && !finalizeOnly) {
+                        // The provider failed after earlier tools had already run.
+                        // Recover with a fresh, read-only writer and the verified tool results,
+                        // never by calling the tools again or trusting partial output.
+                        console.warn('[AI] Responses tool continuation failed; retrying final answer with stored results');
+                        const retryInput = replayInput.filter(item => item?.type !== 'reasoning');
+                        return this.streamResponseInternal(messages, onDeltaReceive, options,
+                            toolRound, 0, turn, undefined, retryInput, 1, true, retryInput);
+                    }
+                    if (executedTools || error instanceof DiscordAnswerError || error instanceof ResponseModelError || error instanceof AIProgressStalledError
+                        || error instanceof AIRequestBudgetError) throw error;
                     lastError = error;
                     const modelLimitError = this.isModelLimitError(error);
                     this.debugToolCall('model-failed', {
@@ -883,12 +1100,26 @@ export class ChatGPTClient {
             const nextWait = rateLimitWaits.reduce((best, current) => current.waitMs < best.waitMs ? current : best);
             await this.notifyRateLimitWait(options, nextWait, rateLimitRound + 1);
             await this.sleep(nextWait.waitMs);
-            return this.streamResponseInternal(messages, onDeltaReceive, options, toolRound, rateLimitRound + 1, previousResponseId, responseInput);
+            return this.streamResponseInternal(messages, onDeltaReceive, options, toolRound, rateLimitRound + 1, turn, previousResponseId, responseInput, recovery, finalizeOnly, replayInput);
         }
 
         throw lastError instanceof Error
             ? lastError
             : new Error('No Response API model candidate succeeded.');
+    }
+
+    private checkResponseModel(options: ChatOptions | undefined, requested: string, reported: readonly unknown[]): ResponseModel {
+        const aliases = options?.modelAliases;
+        const accepted = aliases && Object.hasOwn(aliases, requested) ? aliases[requested] : [];
+        let identity = responseModel(requested, undefined);
+        for (const value of reported) {
+            if (typeof value !== 'string' || !value.trim()) continue;
+            identity = responseModel(requested, value.trim(), accepted);
+            if (identity.state === 'mismatch') break;
+        }
+        options?.onResponseModel?.(identity);
+        if (identity.state === 'mismatch' && (options?.strictModel || options?.discordAnswer)) throw new ResponseModelError();
+        return identity;
     }
 
     private resolveAuth(options?: ChatOptions): ClientAuth {
@@ -960,13 +1191,14 @@ export class ChatGPTClient {
 
     private createClient(auth: ClientAuth, prefixScope?: StaffGemmaPrefixScope): OpenAI {
         return new OpenAI({ apiKey: auth.apiKey, baseURL: auth.apiEndpoint,
+            ...(this.suppressContentDiagnostics ? {logLevel:'off' as const} : {}),
             fetch: async (input, init) => {
                 const url=typeof input==='string' ? input : input instanceof URL ? input.href : input.url;
                 const signed=prefixScope ? staffGemmaPrefixProof(url,init?.method??'GET',init?.body,prefixScope) : null;
                 if(signed){
                     const headers=new Headers(init?.headers);
                     headers.set('X-Strata-Bot-Prefix',signed);
-                    return normalizeProxyError(await fetch(input,{...init,headers}),auth.apiKey);
+                    return normalizeProxyError(await fetch(input,{...init,headers,redirect:'error'}),auth.apiKey);
                 }
                 return normalizeProxyError(await fetch(input, init),auth.apiKey);
             },
@@ -1007,10 +1239,16 @@ export class ChatGPTClient {
             // RustingStrata defaults to thinking OFF unless explicitly enabled.
             // EndPoint's Responses->Chat adapter forwards this field unchanged.
             ...(options?.chatTemplateKwargs ? { chat_template_kwargs: options.chatTemplateKwargs } : {}),
+            ...(options?.statefulResponses ? { store: true } : {}),
+            // This provider prepends instructions to its tokenized prompt. Keep it byte-identical
+            // for a new turn, a stored continuation and an in-memory replay.
+            ...(options?.discordAnswer ? { instructions: DISCORD_ANSWER_INSTRUCTION } : {}),
             ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
+            ...(options?.discordAnswer && options.responseJsonFormat && (toolRound > 0 || tools.length === 0)
+                ? { text: { format: { type: 'json_object' } } } : {}),
             ...(tools.length > 0 ? {
                 tools: this.convertToolsToResponseTools(tools),
-                parallel_tool_calls: !options?.requestBudget && !stalled && !forcedTool,
+                parallel_tool_calls: (!options?.requestBudget || !!options.responseContextTokens) && !stalled && !forcedTool,
                 tool_choice: stalled ? 'none' : forcedTool ? { type: 'function', name: forcedTool } : 'auto',
             } : stalled ? { tool_choice: 'none' } : {}),
         };
@@ -1080,7 +1318,8 @@ export class ChatGPTClient {
         onPrefillTiming?: (timings: unknown) => void,
         prefixScope?: StaffGemmaPrefixScope,
         boundedRequest = false,
-    ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean }> {
+        requireCompletedResponse = false,
+    ): Promise<{ responseId: string | null; functionCalls: ResponseFunctionCallItem[]; outputItems: any[]; hasToolProtocol: boolean; reportedModels: string[]; ambiguousText: boolean }> {
         this.throwIfAborted(signal);
         const client = this.createClient(auth, prefixScope);
         const stream = await client.responses.create(
@@ -1088,6 +1327,7 @@ export class ChatGPTClient {
             { signal, ...(boundedRequest ? {maxRetries:0} : {}) },
         );
         let responseId: string | null = null;
+        const reportedModels = new Set<string>();
         const functionCallsByKey = new Map<string, ResponseFunctionCallItem>();
         const outputItemsByIndex = new Map<number, any>();
         const protocol = new ToolProtocolTextFilter();
@@ -1096,10 +1336,20 @@ export class ChatGPTClient {
             if (visible) onDeltaReceive({ type: 'text', text: visible });
         };
         const textDeltaItems = new Set<string>();
+        const textItemIds = new Set<string>();
+        const textIndices = new Set<number>();
+        const textPartIndices = new Set<number>();
+        const nonMessageIds = new Set<string>();
+        const nonMessageIndices = new Set<number>();
         const thinkingDeltaItems = new Set<string>();
         const textKeys = (data: any): string[] => [data?.item_id, data?.item?.id, data?.output_index]
             .filter(key => key !== undefined && key !== null).map(String);
-        const rememberText = (data: any): void => { for (const key of textKeys(data)) textDeltaItems.add(key); };
+        const rememberText = (data: any): void => {
+            for (const key of textKeys(data)) textDeltaItems.add(key);
+            if (typeof data.item_id === 'string') textItemIds.add(data.item_id);
+            if (typeof data.output_index === 'number') textIndices.add(data.output_index);
+            if (typeof data.content_index === 'number') textPartIndices.add(data.content_index);
+        };
         const sawText = (data: any): boolean => textKeys(data).some(key => textDeltaItems.has(key));
 
         const handleEvent = (data: any): void => {
@@ -1110,6 +1360,8 @@ export class ChatGPTClient {
             responseId = this.extractResponseId(data) ?? responseId;
 
             const eventType = typeof data?.type === 'string' ? data.type : '';
+            const reported = data?.response?.model;
+            if (typeof reported === 'string' && reported.trim()) reportedModels.add(reported.trim());
             if (eventType === 'response.completed' || eventType === 'response.incomplete') {
                 const usage = data?.response?.usage;
                 const tokenCount = (value: unknown): number | undefined =>
@@ -1184,6 +1436,11 @@ export class ChatGPTClient {
                 }
             }
 
+            if ((eventType === 'response.output_item.added' || eventType === 'response.output_item.done')
+                && data?.item?.type && !isFinalResponseMessage(data.item)) {
+                if (typeof data.item.id === 'string') nonMessageIds.add(data.item.id);
+                if (typeof data.output_index === 'number') nonMessageIndices.add(data.output_index);
+            }
             if (eventType === 'response.output_item.done' && data?.item) {
                 const outputIndex = typeof data.output_index === 'number'
                     ? data.output_index
@@ -1195,19 +1452,30 @@ export class ChatGPTClient {
             if (call) onToolCallDelta?.(call, eventType.endsWith('.done'));
         };
 
+        let committed = false;
         for await (const event of stream as AsyncIterable<OpenAI.Responses.ResponseStreamEvent>) {
             this.throwIfAborted(signal);
             handleEvent(event);
             // A completed Responses event already includes final output and usage.
             // Do not wait for a delayed proxy EOF before executing tools/continuing.
+            if (event.type === 'response.completed') committed = true;
+            if (requireCompletedResponse && event.type === 'response.incomplete'
+                && event.response.incomplete_details?.reason === 'content_filter') throw new Error('content_filter');
+            if (requireCompletedResponse && event.type === 'response.failed') throw new ResponseStreamFailedError();
             if (event.type === 'response.completed' || event.type === 'response.incomplete') break;
         }
+        if (requireCompletedResponse && !committed) throw new Error('Model response ended without a completed event');
 
         // Some compatible Responses endpoints omit output_text delta/done events
         // but still include the completed assistant message in response.output.
         // Recover that final text without re-emitting items already streamed.
         for (const [index, item] of Array.from(outputItemsByIndex.entries()).sort(([left], [right]) => left - right)) {
-            if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
+            if (!isFinalResponseMessage(item)) {
+                if (typeof item?.id === 'string') nonMessageIds.add(item.id);
+                nonMessageIndices.add(index);
+                continue;
+            }
+            if (!Array.isArray(item.content)) continue;
             const itemKey = String(item.id ?? index);
             if (textDeltaItems.has(itemKey) || textDeltaItems.has(String(index))) continue;
             const text = item.content
@@ -1215,8 +1483,10 @@ export class ChatGPTClient {
                 .map((part: any) => typeof part.text === 'string' ? part.text : '')
                 .join('');
             if (!text) continue;
-            textDeltaItems.add(itemKey);
-            textDeltaItems.add(String(index));
+            rememberText({item_id:item.id,output_index:index});
+            for (const [partIndex, part] of item.content.entries()) {
+                if (part?.type === 'output_text' || part?.type === 'text') textPartIndices.add(partIndex);
+            }
             emitText(text);
         }
         const tail = protocol.finish();
@@ -1233,12 +1503,28 @@ export class ChatGPTClient {
                 if (seenCalls.has(item.call_id)) return false;
                 seenCalls.add(item.call_id); return true;
             });
+        const calls = Array.from(functionCallsByKey.values());
+        if (requireCompletedResponse && calls.some(call => !call.callId || !call.name || !call.complete)) {
+            throw new Error('Model returned an incomplete tool call');
+        }
+        const uniqueCalls = new Map<string, ResponseFunctionCallItem>();
+        for (const call of calls) {
+            if (!call.callId || !call.name) continue;
+            const existing = uniqueCalls.get(call.callId);
+            if (existing && (existing.name !== call.name || existing.arguments !== call.arguments)) {
+                throw new Error('Model returned conflicting tool calls');
+            }
+            uniqueCalls.set(call.callId, call);
+        }
         return {
             responseId,
             hasToolProtocol: protocol.detected,
-            functionCalls: Array.from(functionCallsByKey.values())
-                .filter(call => call.callId && call.name),
+            functionCalls: [...uniqueCalls.values()],
             outputItems,
+            reportedModels: [...reportedModels],
+            ambiguousText: textItemIds.size > 1 || textIndices.size > 1 || textPartIndices.size > 1
+                || [...textItemIds].some(id => nonMessageIds.has(id))
+                || (!textItemIds.size && [...textIndices].some(index => nonMessageIndices.has(index))),
         };
     }
 
@@ -1254,7 +1540,7 @@ export class ChatGPTClient {
         toolRound: number,
         options?: ChatOptions,
     ): { call: ResponseFunctionCallItem; outputItems: any[]; remainingText: string } | undefined {
-        if (!options?.suppressToolTurnText || result.functionCalls.length > 0
+        if (options?.nativeToolsOnly || !options?.suppressToolTurnText || result.functionCalls.length > 0
             || result.hasToolProtocol || !pendingText.trim()) return undefined;
         const converted = extractTextFormToolCall(pendingText, toolDefinitions.map(tool => tool.function.name));
         if (!converted) return undefined;
@@ -1335,11 +1621,16 @@ export class ChatGPTClient {
                 name: typeof item.name === 'string' ? item.name : '',
                 arguments: '',
             };
+            if ((existing.name && item.name && existing.name !== item.name)
+                || (existing.complete && item.arguments && existing.arguments !== item.arguments)) {
+                throw new Error('Model returned conflicting tool calls');
+            }
             existing.outputIndex = typeof data.output_index === 'number' ? data.output_index : existing.outputIndex;
             existing.id = typeof item.id === 'string' ? item.id : existing.id;
             existing.callId = typeof item.call_id === 'string' ? item.call_id : existing.callId;
             existing.name = typeof item.name === 'string' ? item.name : existing.name;
-            existing.arguments = typeof item.arguments === 'string' ? item.arguments : existing.arguments;
+            if (typeof item.arguments === 'string' && (item.arguments || !existing.arguments)) existing.arguments = item.arguments;
+            existing.complete ||= eventType.endsWith('.done');
             functionCallsByKey.set(key, existing);
             return existing;
         }
@@ -1359,6 +1650,7 @@ export class ChatGPTClient {
             existing.outputIndex = typeof data.output_index === 'number' ? data.output_index : existing.outputIndex;
             if (typeof data.item_id === 'string') existing.id = data.item_id;
             if (eventType.endsWith('.done') && typeof data.arguments === 'string') {
+                existing.complete = true;
                 existing.arguments = data.arguments;
             } else if (typeof data.delta === 'string') {
                 existing.arguments += data.delta;
@@ -1412,7 +1704,7 @@ export class ChatGPTClient {
         try {
             options.onToolCallDelta({ name: call.name, round, callId: call.callId || undefined,
                 itemId: call.id, index: call.outputIndex,
-                arguments: toolStepArguments(call.name, call.arguments),
+                arguments: options.discordAnswer ? undefined : toolStepArguments(call.name, call.arguments),
                 argumentCharacters: call.arguments.length, argumentsComplete: complete });
         } catch (error) { Logger.debug('[ChatGPTClient] onToolCallDelta callback failed:', error); }
     }
@@ -1424,7 +1716,7 @@ export class ChatGPTClient {
     ): Promise<any[]> {
         return executeToolBatch(functionCalls, call => call.name, call => call.arguments, async functionCall => {
             const toolEntry = this.tools.get(functionCall.name);
-            if (!toolEntry) {
+            if (!toolEntry || (options?.allowedToolNames && !options.allowedToolNames.includes(functionCall.name))) {
                 this.progress.getStore()?.record(functionCall.name, functionCall.arguments, `Error: Tool not found: ${functionCall.name}`);
                 this.debugToolCall('not-found', {
                     api: 'responses',
@@ -1920,7 +2212,10 @@ export class ChatGPTClient {
 
     private async notifyToolStep(options: ChatOptions | undefined, step: ToolExecutionStep): Promise<void> {
         try {
-            await options?.onToolStep?.(step);
+            await options?.onToolStep?.(options.discordAnswer ? {
+                name: this.tools.has(step.name) ? step.name : 'tool',
+                round: step.round, phase: step.phase, callId: step.callId,
+            } : step);
         } catch (error) {
             Logger.debug('[ChatGPTClient] onToolStep callback failed:', error);
         }
@@ -1934,11 +2229,12 @@ export class ChatGPTClient {
     }
 
     private debugToolCall(event: string, details: Record<string, unknown>): void {
-        if (String(config.DEBUG).toLowerCase() !== 'true') return;
+        if (this.suppressContentDiagnostics || String(config.DEBUG).toLowerCase() !== 'true') return;
         Logger.info(`[DEBUG][ChatGPTClient][ToolCall][${event}]`, details);
     }
 
     private debugPreview(value: unknown, maxLength = 1_000): string {
+        if (this.suppressContentDiagnostics) return '';
         let serialized: string;
         try {
             serialized = typeof value === 'string' ? value : JSON.stringify(value);

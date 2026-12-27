@@ -40,12 +40,17 @@ export interface AppConfig {
         endpoint: string;
         model: string;
         channelModel?: string;
+        dotModel?: string;
         contentSafetyModel?: string;
+        contentSafetyEndpoint?: string;
+        modelAliases?: Record<string, string[]>;
         fallbackModel: string;
         steps?: Array<{
             model: string;
             level: 0 | 1 | 2 | 3;
         }>;
+        statefulResponses: boolean;
+        responseJsonFormat: boolean;
         visionModel: string;
         apiKey: string;
         level: 0 | 1 | 2 | 3;
@@ -84,14 +89,13 @@ const isLegacyDecisionModel = (model: string | undefined): boolean =>
 const contentSafetyModel = !configuredContentSafetyModel || isLegacyDecisionModel(configuredContentSafetyModel)
     ? LFM3_MODEL
     : configuredContentSafetyModel;
-const defaultChannelModel = ORNITH_MODEL;
 const migrateModel = (model: string | undefined) => model?.replace(/^(?:qwopus-coder|qwen3\.6-35b-a3b-strata|ornith-1\.5-35b-a3b-strata)$/i, GEMMA_MODEL);
 const configuredPexModel = migrateModel(raw.pexAi?.model?.trim());
 const configuredChannelModel = migrateModel(raw.pexAi?.channelModel?.trim());
 const pexModel = isLegacyDecisionModel(configuredPexModel) ? ORNITH_MODEL : configuredPexModel || ORNITH_MODEL;
 const channelModel = isLegacyDecisionModel(configuredChannelModel)
-    ? defaultChannelModel
-    : configuredChannelModel || defaultChannelModel;
+    ? pexModel
+    : configuredChannelModel || pexModel;
 const hasJeffGenerationStep = raw.pexAi?.steps?.some(step => isLegacyDecisionModel(step?.model));
 
 export const config: Required<AppConfig> = {
@@ -122,8 +126,14 @@ export const config: Required<AppConfig> = {
         endpoint: raw.pexAi?.endpoint || 'http://api.pexserver.com:9000/v1',
         webSearchEndpoint: raw.pexAi?.webSearchEndpoint || 'http://api.pexserver.com:9000/v1',
         model: pexModel,
+        dotModel: migrateModel(raw.pexAi?.dotModel?.trim()) || pexModel,
         channelModel,
         contentSafetyModel,
+        contentSafetyEndpoint: raw.pexAi?.contentSafetyEndpoint?.trim() || raw.pexAi?.endpoint || 'http://api.pexserver.com:9000/v1',
+        modelAliases: Object.fromEntries(Object.entries(raw.pexAi?.modelAliases ?? {})
+            .filter(([, aliases]) => Array.isArray(aliases))
+            .map(([model, aliases]) => [model.trim(), aliases.filter(alias => typeof alias === 'string')
+                .map(alias => alias.trim()).filter(Boolean)])),
         fallbackModel: migrateModel(raw.pexAi?.fallbackModel) || '',
         steps: Array.isArray(raw.pexAi?.steps)
             ? raw.pexAi.steps
@@ -138,7 +148,9 @@ export const config: Required<AppConfig> = {
                     level: step.level,
                 }))
             : [],
-        visionModel: migrateModel(raw.pexAi?.visionModel) || '',
+        statefulResponses: raw.pexAi?.statefulResponses === true,
+        responseJsonFormat: raw.pexAi?.responseJsonFormat === true,
+        visionModel: raw.pexAi?.visionModel?.trim() || '',
         apiKey: raw.pexAi?.apiKey || '',
         level: raw.pexAi?.level === 0
             || raw.pexAi?.level === 1

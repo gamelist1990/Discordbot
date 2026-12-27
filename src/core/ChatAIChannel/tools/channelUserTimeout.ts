@@ -18,7 +18,7 @@ const definition: OpenAITool = {
     type: 'function',
     function: {
         name: 'channel_user_timeout',
-        description: '現在のAI会話に参加しているユーザーが、注意後も嫌がらせ・脅し・執拗な妨害を続けた場合だけ、そのAIチャンネルへの投稿を1秒〜7日停止します。Discord標準タイムアウトではありません。',
+        description: '注意後も嫌がらせ・脅し・執拗な妨害を続ける現会話参加者に対し、このAIチャンネルのみ投稿を1秒〜7日停止する（最終手段・必要最小限の期間。Discord標準タイムアウトではない）。',
         parameters: {
             type: 'object',
             properties: {

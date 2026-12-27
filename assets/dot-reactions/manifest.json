@@ -1,0 +1,682 @@
+[
+  {
+    "id": "joy-pop",
+    "name": "うれしい！",
+    "usage": "小さな喜び・褒められた時。目を閉じて穏やかに笑う",
+    "category": "喜び",
+    "origin": "original",
+    "source": "HZF_q_1aQAAZsxS.GIF",
+    "format": "gif",
+    "frames": 5,
+    "canvas": [
+      136,
+      136
+    ],
+    "duration_ms": 240,
+    "loop": 0,
+    "sha256": "fe3a858be02f53567e6f9df92bca44730d538a1b1b1ac680678dfd26e981c9cc"
+  },
+  {
+    "id": "applause",
+    "name": "ぱちぱち",
+    "usage": "胸の前で手を合わせる。成功・おめでとう",
+    "category": "祝福",
+    "origin": "chatgpt-generated",
+    "source": "gen-10.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      118,
+      136
+    ],
+    "duration_ms": 1680,
+    "loop": 0,
+    "sha256": "4b62f9fc4492a9c0a4310643ff6ed8985cf378fc6a4ebf3dc83f361624f3cb20"
+  },
+  {
+    "id": "bashful-bow",
+    "name": "もじもじ",
+    "usage": "両手を胸元に寄せて目を伏せる。照れ・軽いしょんぼり",
+    "category": "照れ",
+    "origin": "chatgpt-generated",
+    "source": "gen-9.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      115,
+      136
+    ],
+    "duration_ms": 1920,
+    "loop": 0,
+    "sha256": "7caf97aa2ae5d69542f57cdd2b4600878668751db1e66c5671c81708cf5b105e"
+  },
+  {
+    "id": "calm-smile",
+    "name": "おだやかスマイル",
+    "usage": "お礼、いい話、落ち着いた肯定",
+    "category": "喜び",
+    "origin": "original",
+    "source": "HZJmzAhaAAAFVe8.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "b5c20af2c285803839738221f8121950c322f1522c8aa96a599834c8950222a2"
+  },
+  {
+    "id": "catch-cup",
+    "name": "キャッチの手",
+    "usage": "受け取った、ナイスキャッチ、グラスを取る軽いネタ",
+    "category": "遊び",
+    "origin": "original",
+    "source": "HZF_2uWbAAA7S5k.GIF",
+    "format": "gif",
+    "frames": 8,
+    "canvas": [
+      136,
+      73
+    ],
+    "duration_ms": 840,
+    "loop": 0,
+    "sha256": "2ec4a46e0a2486b71dd9b451cdd635311e8f5e7ce3b257248b67e96bbb10ffe8"
+  },
+  {
+    "id": "cheer",
+    "name": "ノリノリ",
+    "usage": "軽い応援、引き続き頑張ろう、楽しい会話",
+    "category": "応援",
+    "origin": "original",
+    "source": "HZJm7mvaIAAqWRo.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      136,
+      132
+    ],
+    "duration_ms": 80,
+    "loop": 0,
+    "sha256": "2463d31310094d2ba21930e25ec6e4b96f5c24f6c62058cdfaa235a6dd395717"
+  },
+  {
+    "id": "closed-eye-grin",
+    "name": "薄目でにやり",
+    "usage": "ちょっと得意げな冗談、軽くからかう時",
+    "category": "喜び",
+    "origin": "original",
+    "source": "HZJm3-_aEAAuZBh.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "083dbb9d53979815e7ee97d1fd24059f54cea6684c68394605b1893f840a0cdb"
+  },
+  {
+    "id": "curious-look",
+    "name": "じーっ",
+    "usage": "興味津々、何かに注目する",
+    "category": "興味",
+    "origin": "original",
+    "source": "HZJmz-jbUAA4Ced.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "c3c437bdeac8e44ba06d68ab4151dd3bc097cc1da7772bbde1bf6f43fa2cd53f"
+  },
+  {
+    "id": "deadpan",
+    "name": "真顔",
+    "usage": "シュールな一言、無言でツッコむ。真面目な相談には使わない",
+    "category": "笑い",
+    "origin": "original",
+    "source": "HZJm3MCa0AApwTt.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "9a5f98b517e56c487c596ded560344f89234c82b645fd46db4370488dac89a40"
+  },
+  {
+    "id": "dizzy",
+    "name": "ぐるぐる目",
+    "usage": "情報が多すぎて混乱、難問にたじたじ",
+    "category": "困惑",
+    "origin": "original",
+    "source": "HZF_tBXbcAAiYMM.GIF",
+    "format": "gif",
+    "frames": 7,
+    "canvas": [
+      128,
+      136
+    ],
+    "duration_ms": 1360,
+    "loop": 0,
+    "sha256": "d9bbb98b2282fdb2c707331cb4f88e5a6bf245f12b0db36cee5b7f362bec91e0"
+  },
+  {
+    "id": "facepalm",
+    "name": "顔を覆う",
+    "usage": "自分のうっかりミス、照れ、軽い呆れ",
+    "category": "照れ",
+    "origin": "original",
+    "source": "HZJm9J6bQAASzQu.GIF",
+    "format": "gif",
+    "frames": 3,
+    "canvas": [
+      136,
+      126
+    ],
+    "duration_ms": 170,
+    "loop": 0,
+    "sha256": "3f2ecb2fc2f27ac8c103df99e554e36ea0d455cb138d22d7482c0eb7845b30a8"
+  },
+  {
+    "id": "fists-delight",
+    "name": "やったね",
+    "usage": "胸元で両手を握ってにっこり。小さな成功や応援",
+    "category": "祝福",
+    "origin": "chatgpt-generated",
+    "source": "gen-7.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      126,
+      136
+    ],
+    "duration_ms": 1920,
+    "loop": 0,
+    "sha256": "3a236eef22721042538025eca94cc807c666d0dde53b34bec82b4fec872c6cce"
+  },
+  {
+    "id": "flop",
+    "name": "ひっくり返る",
+    "usage": "軽い失敗、派手なツッコミ、漫画的なずっこけ",
+    "category": "ツッコミ",
+    "origin": "original",
+    "source": "HZF_jUdacAAecSl.GIF",
+    "format": "gif",
+    "frames": 28,
+    "canvas": [
+      136,
+      136
+    ],
+    "duration_ms": 2680,
+    "loop": 0,
+    "sha256": "839c2d34423f75c8e94bb4ce9c6f012b7af2d9cde09925b9c1b1ef10d8529d85"
+  },
+  {
+    "id": "gentle-smile",
+    "name": "照れ笑い",
+    "usage": "手を頬に添えてふっと笑う。褒められた時や柔らかいお礼",
+    "category": "照れ",
+    "origin": "chatgpt-generated",
+    "source": "gen-8.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      126,
+      136
+    ],
+    "duration_ms": 1680,
+    "loop": 0,
+    "sha256": "87f4dd75b45de768187b249b58a8713cb60313ad7343bbec6e6f5dfd4c39beae"
+  },
+  {
+    "id": "hands-up",
+    "name": "やったー",
+    "usage": "成功、クリア、歓声、大きな喜び",
+    "category": "祝福",
+    "origin": "original",
+    "source": "HZF_PhNa8AAPaGG.GIF",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      136,
+      136
+    ],
+    "duration_ms": 1000,
+    "loop": 0,
+    "sha256": "dac0eb4647083e0dd9693c10a18b1e6d095179a4e502ddc7dfbb33197187c4c2"
+  },
+  {
+    "id": "happy-laugh",
+    "name": "わはは",
+    "usage": "面白い冗談に笑う、楽しい雑談",
+    "category": "ツッコミ",
+    "origin": "original",
+    "source": "HZJm5unaQAAemic.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "d396b87180ad44fc0e9ded108fccfab64a18170c2f0b5c086b82d8edab127827"
+  },
+  {
+    "id": "peek",
+    "name": "ひょこっ",
+    "usage": "登場、呼ばれたとき、軽い挨拶",
+    "category": "挨拶",
+    "origin": "original",
+    "source": "HZJm8dMbwAA6jdu.GIF",
+    "format": "gif",
+    "frames": 3,
+    "canvas": [
+      136,
+      102
+    ],
+    "duration_ms": 170,
+    "loop": 0,
+    "sha256": "d812046d25fc80f050fa26c6122618265b949fb113210734a14d371a078fc0ae"
+  },
+  {
+    "id": "pink-shadow",
+    "name": "ピンクの残像",
+    "usage": "消える・変身する冗談、言葉を失うネタ",
+    "category": "遊び",
+    "origin": "original",
+    "source": "HZF_dDqbEAEAGg1.GIF",
+    "format": "gif",
+    "frames": 21,
+    "canvas": [
+      136,
+      90
+    ],
+    "duration_ms": 1040,
+    "loop": 0,
+    "sha256": "91410edd7d62890df42deb4ebb2d989f1454d44f2a2cf401189482738cedb33b"
+  },
+  {
+    "id": "raise-a-glass",
+    "name": "グラスでお祝い",
+    "usage": "乾杯やにぎやかな祝福。グラスを掲げてから勢いよく姿を変える",
+    "category": "祝福",
+    "origin": "original",
+    "source": "HZF_YJJaQAMk23O.GIF",
+    "format": "gif",
+    "frames": 23,
+    "canvas": [
+      129,
+      136
+    ],
+    "duration_ms": 2220,
+    "loop": 0,
+    "sha256": "8168d0513a2e29b4b064698e684ea5bcd3137e169216975560c93237fdbaa4e3"
+  },
+  {
+    "id": "raised-brows",
+    "name": "おや？",
+    "usage": "話の先が気になる、軽く聞き返す",
+    "category": "興味",
+    "origin": "original",
+    "source": "HZJm03OawAAGWbr.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "7020e41dd7a29a5b464db4063df477c6c8f9e133b26dfce68692f62b943c0741"
+  },
+  {
+    "id": "side-eye",
+    "name": "じと目",
+    "usage": "冗談だと分かる軽い疑い、仲の良い相手へのツッコミ",
+    "category": "ツッコミ",
+    "origin": "original",
+    "source": "HZJm1xSbYAAMj8d.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "b6b9f45c7d7ad44d918944dbb66bee9668e5220e8d90f729fb8d4056f0784b5b"
+  },
+  {
+    "id": "speechless-shadow",
+    "name": "無言の黒線",
+    "usage": "理解が追いつかず固まる、強めのシュールな冗談",
+    "category": "驚き",
+    "origin": "original",
+    "source": "HZF_woPaYAAolyF.GIF",
+    "format": "gif",
+    "frames": 8,
+    "canvas": [
+      136,
+      120
+    ],
+    "duration_ms": 840,
+    "loop": 0,
+    "sha256": "1c140584f1d8a77b0ebf9983ee5ee03592e8b2aa3a9099e53226362bf578e6dc"
+  },
+  {
+    "id": "surprised",
+    "name": "えっ！？",
+    "usage": "びっくりした瞬間、予想外の展開",
+    "category": "驚き",
+    "origin": "original",
+    "source": "HZJm6psbIAAUZ1G.GIF",
+    "format": "gif",
+    "frames": 8,
+    "canvas": [
+      131,
+      136
+    ],
+    "duration_ms": 880,
+    "loop": 0,
+    "sha256": "eeb58afe5047c9c3dcfefa6d1c364fe25895cb2fa2c979a607ec8c1dc49c6f1c"
+  },
+  {
+    "id": "take-a-sip",
+    "name": "ひとくち",
+    "usage": "休憩、一息つく、飲み物の話",
+    "category": "休憩",
+    "origin": "original",
+    "source": "HZF_U5iaYAACN7Y.GIF",
+    "format": "gif",
+    "frames": 9,
+    "canvas": [
+      129,
+      136
+    ],
+    "duration_ms": 720,
+    "loop": 0,
+    "sha256": "61cffefc953613ffc9a5808a2bc7f32de871a63fa095a7d2f92fd8bbeb6fd3b4"
+  },
+  {
+    "id": "thankful-nod",
+    "name": "ぺこり",
+    "usage": "小さく頭を下げる。ありがとう・お疲れさま",
+    "category": "感謝",
+    "origin": "chatgpt-generated",
+    "source": "gen-6.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      116,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "d1d5ebf0657c94bbde242b1efe3c658b3713911ac77e8e2f2497748f7d3ca1be"
+  },
+  {
+    "id": "thinking-finger",
+    "name": "うーん",
+    "usage": "指を顎に添えて考え込む。軽い疑問や思案",
+    "category": "思考",
+    "origin": "chatgpt-generated",
+    "source": "gen-5.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      124,
+      136
+    ],
+    "duration_ms": 1920,
+    "loop": 0,
+    "sha256": "e2cfbf28b1db881ff2e9546e0ae0074567b3fa515f935876146cb0699252b133"
+  },
+  {
+    "id": "thumbs-up",
+    "name": "いいね！",
+    "usage": "賛成・了解・軽い称賛。親指を立ててにっこり",
+    "category": "同意",
+    "origin": "chatgpt-generated",
+    "source": "gen-4.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      124,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "2666830d857a46634d5e9c9f28ef8a02be5cd4a27a427e70cad4c37758c033a0"
+  },
+  {
+    "id": "tilted-head",
+    "name": "首かしげ",
+    "usage": "小さな疑問、不思議そう、どういうこと？",
+    "category": "困惑",
+    "origin": "original",
+    "source": "HZJm95uakAAB3cA.GIF",
+    "format": "gif",
+    "frames": 3,
+    "canvas": [
+      108,
+      136
+    ],
+    "duration_ms": 170,
+    "loop": 0,
+    "sha256": "b16c01e438df9f22c3c21d75bc65a61121fc65ab41dc14e34025454b8d35752c"
+  },
+  {
+    "id": "tiny-dot",
+    "name": "ちびドット",
+    "usage": "かわいいもの、ゆるい挨拶、小さくリアクション",
+    "category": "挨拶",
+    "origin": "original",
+    "source": "HZJnAMIbsAA3SxW.GIF",
+    "format": "gif",
+    "frames": 7,
+    "canvas": [
+      136,
+      121
+    ],
+    "duration_ms": 790,
+    "loop": 0,
+    "sha256": "1f72ab7981ad3655469f2852c4bd1cf1aa0fc182a125338551658a64d95c55d0"
+  },
+  {
+    "id": "toss-cup",
+    "name": "グラスを上にポン",
+    "usage": "軽いノリで投げる、ナイスキャッチへの前振り",
+    "category": "遊び",
+    "origin": "original",
+    "source": "HZF_0m-bQAAR1do.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      44,
+      136
+    ],
+    "duration_ms": 560,
+    "loop": 0,
+    "sha256": "edbaea745f2e4aa5c90e6009c3040158c372711162f119adf1822eaee85d47d8"
+  },
+  {
+    "id": "unimpressed",
+    "name": "すん",
+    "usage": "目を細めてから真顔に戻る。親しい相手への軽いツッコミ",
+    "category": "ツッコミ",
+    "origin": "chatgpt-generated",
+    "source": "gen-11.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      123,
+      136
+    ],
+    "duration_ms": 1920,
+    "loop": 0,
+    "sha256": "6be93f4efd8a4d3a13087d025a6f50b8d92a1ecb97d0e9f28f2237dd43a09c5a"
+  },
+  {
+    "id": "wave-hello",
+    "name": "手を振る",
+    "usage": "登場・挨拶・またね。小さく手を振る",
+    "category": "挨拶",
+    "origin": "chatgpt-generated",
+    "source": "gen-1.gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      126,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "a6cc5c6f9ab8dc6b9f86a023f01285bf8c215550713474b359ecb6462846ef08"
+  },
+  {
+    "id": "wide-eyed",
+    "name": "目がまんまる",
+    "usage": "思いがけない知らせ、驚き",
+    "category": "驚き",
+    "origin": "original",
+    "source": "HZJm407bwAEQ133.GIF",
+    "format": "gif",
+    "frames": 6,
+    "canvas": [
+      134,
+      136
+    ],
+    "duration_ms": 330,
+    "loop": 0,
+    "sha256": "804e8b09a3fb7e0b6e74b445a85d49e0386df9b38f053e8ddd3893805b469f0d"
+  },
+  {
+    "id": "wild-pose",
+    "name": "全力リアクション",
+    "usage": "お祭り騒ぎ、テンションが跳ねた会話",
+    "category": "笑い",
+    "origin": "original",
+    "source": "HZF_owyaIAARbec.GIF",
+    "format": "gif",
+    "frames": 4,
+    "canvas": [
+      136,
+      130
+    ],
+    "duration_ms": 240,
+    "loop": 0,
+    "sha256": "0a13b7d6a8c87929cd8def3bfde4fbbda87e746f093f47e61ac2817dd341851f"
+  },
+  {
+    "id": "wave-goodbye",
+    "name": "またね",
+    "usage": "肩越しに振り返って手を振る。見送りや別れの挨拶",
+    "category": "見送り",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-1(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      107,
+      136
+    ],
+    "duration_ms": 1680,
+    "loop": 0,
+    "sha256": "886024c5ee235deafb2a2841585bc740ce5ac54f6ff57cfe58a0cb3b572318b9"
+  },
+  {
+    "id": "sleepy-yawn",
+    "name": "ふぁ〜",
+    "usage": "眠くてあくび。深夜の雑談や寝る前",
+    "category": "眠気",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-2(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      115,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "72fbcb225932de5960b801c00e3c360f52f82441c1325f6f730d045bd06ff414"
+  },
+  {
+    "id": "relieved-sigh",
+    "name": "ほっ",
+    "usage": "胸に手を当てて安堵。無事に終わった・心配が解けた時",
+    "category": "安堵",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-3(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      125,
+      136
+    ],
+    "duration_ms": 1680,
+    "loop": 0,
+    "sha256": "7c8cb273f87d9903019ce194a69d056d324c6c9006472b2ae0a1c3c6b5d99539"
+  },
+  {
+    "id": "deep-apology-bow",
+    "name": "ごめんね",
+    "usage": "深くおじぎ。軽い言い間違い・うっかりを認める時。深刻な謝罪には使わない",
+    "category": "謝罪",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-4(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      110,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "6c91ec34eb108d08e0ee7147f889df195136e9c5a00d97dde16d1dbb2b7a94db"
+  },
+  {
+    "id": "wipe-tears",
+    "name": "うるうる",
+    "usage": "目元を拭う。雑談での感動や軽いしょんぼり",
+    "category": "涙目",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-5(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      127,
+      136
+    ],
+    "duration_ms": 1800,
+    "loop": 0,
+    "sha256": "4c753571c4658b574a338e51b6a4eb20c7c52698a28475a2cede353f646c3800"
+  },
+  {
+    "id": "keep-it-secret",
+    "name": "しーっ",
+    "usage": "指を唇に当てる。内緒話やネタバレを避ける冗談",
+    "category": "内緒",
+    "origin": "chatgpt-generated",
+    "source": "image-gen-6(1).gif",
+    "format": "gif",
+    "frames": 12,
+    "canvas": [
+      114,
+      136
+    ],
+    "duration_ms": 1680,
+    "loop": 0,
+    "sha256": "24ed24d819755118a789805e90a6f86959dad0112e4d51fa0c1c99b60d5dd799"
+  }
+]

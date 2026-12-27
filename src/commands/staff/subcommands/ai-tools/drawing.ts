@@ -1,3 +1,4 @@
+import { reviewPublicAnswer } from '../../../../core/ai/PublicAnswerWriter.js';
 import { createHash } from 'node:crypto';
 import { AttachmentBuilder, type ChatInputCommandInteraction, type Message } from 'discord.js';
 import sharp from 'sharp';
@@ -69,6 +70,7 @@ export const drawImageToolDefinition: OpenAITool = {
                 svg: { type: 'string', description: '完成した SVG 文書全体（<svg …>…</svg>）。コードフェンスや説明を含めない。' },
                 filename: { type: 'string', description: '投稿する PNG のファイル名（英数字と . _ - のみ、末尾は .png）。例: title-logo.png' },
                 intent: { type: 'string', description: '何を描くか: 題材、入れる文字、色や雰囲気の指定を短く。レビューの照合に使います。' },
+                use_source_image: { type: 'boolean', description: '依頼時に提供された写真の編集ならtrue。新規画像を作る場合はfalse（既定）。' },
                 photo_fit: { type: 'string', enum: ['cover', 'contain'], description: '元画像の収め方。既定cover、画像全体を残すならcontain。' },
                 photo_brightness: { type: 'number', minimum: 0.6, maximum: 1.6, description: '元画像の明るさ倍率。1=変更なし、少し上げるなら1.08。SVGオーバーレイではなく写真の画素に適用。' },
                 photo_saturation: { type: 'number', minimum: 0.5, maximum: 1.8, description: '元画像の彩度倍率。1=変更なし、少し上げるなら1.12。写真の画素に適用。' },
@@ -286,6 +288,11 @@ export const drawImageToolHandler: ToolHandler = async (args, context) => {
     if (!state.message && state.uncertain) {
         return 'DRAW_ERROR: 先の投稿状態が不明なため、同名ファイルの自動再投稿はしません。Discord上の投稿状態を確認してください。';
     }
+    try {
+        await reviewPublicAnswer({request:drawingBriefs.get(interaction)||interaction.options.getString('prompt')||'依頼された画像を描く'},
+            JSON.stringify({filename,svg:preparedSvg}),{signal:AbortSignal.timeout(60_000),
+                usageContext:{guildId:interaction.guildId??undefined,purpose:'staff-ai-drawing-public'}});
+    } catch { return 'DRAW_ERROR: 画像内の公開テキストを確認できませんでした。投稿していません。'; }
     let rendered: { png: Buffer; width: number; height: number };
     try {
         if (hasDrawingSourceImage(interaction)) {

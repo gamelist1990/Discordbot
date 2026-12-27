@@ -61,3 +61,31 @@
 @media (prefers-reduced-motion: reduce) {
   .jumpLink { transition: none; }
 }
+
+.diaryMarkdown {
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--app-surface-soft);
+  border: 1px solid var(--app-border);
+}
+.diaryActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .diaryActions {
+    margin-left: 0;
+    width: 100%;
+    padding-top: 6px;
+  }
+  .diaryActions button {
+    flex: 1;
+  }
+  .diaryMarkdown {
+    padding: 12px 14px;
+  }
+}

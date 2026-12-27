@@ -1,3 +1,4 @@
+import { citationUrl, type SearchEvidence } from '../../ai/DiscordAnswer.js';
 import type { OpenAITool, ToolHandler } from '../../../types/openai.js';
 import type { ChatAIToolRegistrar } from './types.js';
 import { config } from '../../../config.js';
@@ -6,7 +7,7 @@ export const webSearchDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'web_search',
-        description: 'PEX Serverで複数検索元を照会し、上位サイトを内部のHeadless Chromeで開いてJavaScript描画後の本文をMarkdownで取得します。検索スニペットと実ページ本文・取得日時・取得失敗を区別して返します。最新情報や事実確認に使います。空結果・障害・既取得の情報しか得られない場合は同じ検索を繰り返さず、未確認の点を明示してください。',
+        description: '複数検索元から最新情報・事実確認を行い、上位ページ本文をMarkdownで取得する。URLが既知の単一ページは fetch_url、YouTube動画は youtube_details を使う。空結果や障害時は同じクエリを繰り返さず未確認と明示すること。',
         parameters: {
             type: 'object',
             properties: {
@@ -49,20 +50,21 @@ interface WebSearchResponse {
     markdown?: string;
 }
 
-export const webSearchHandler: ToolHandler = async (args) => {
+export async function fetchStructuredWebSearch(args:Parameters<ToolHandler>[0]):Promise<WebSearchResponse|string> {
     const query = String(args?.query ?? '').trim();
     if (!query) return '検索語句が空です。';
 
     const count = Math.min(Math.max(Math.trunc(Number(args?.count ?? 10)) || 10, 1), 20);
     const offset = Math.min(Math.max(Math.trunc(Number(args?.offset ?? 0)) || 0, 0), 100);
-    const endpoint = `${config.pexAi.webSearchEndpoint!.replace(/\/$/, '')}/web/search`;
+    if(!config.pexAi.webSearchEndpoint) return 'SEARCH_UNAVAILABLE: 検索サービスが未設定です。';
+    const endpoint = `${config.pexAi.webSearchEndpoint.replace(/\/$/, '')}/web/search`;
     const body = {
         query,
         count,
         offset,
         safe_search: args?.safe_search !== false,
-        read_pages: true,
-        page_count: 3,
+        read_pages: args?.read_pages !== false,
+        ...(args?.read_pages === false ? {} : { page_count: 3 }),
         ...(typeof args?.country === 'string' && args.country.trim() ? { country: args.country.trim() } : {}),
         ...(typeof args?.language === 'string' && args.language.trim() ? { language: args.language.trim() } : {}),
         ...(Array.isArray(args?.engines)
@@ -87,11 +89,20 @@ export const webSearchHandler: ToolHandler = async (args) => {
         }
         const data = await response.json() as WebSearchResponse;
         if (!Array.isArray(data.results)) return 'SEARCH_ERROR: 検索APIの応答形式が不正です。結果0件とは区別してください。';
+        return data;
+    } catch (error) {
+        return `SEARCH_ERROR: ${error instanceof Error ? error.message : String(error)}`;
+    }
+}
+
+export const webSearchHandler: ToolHandler = async (args) => {
+    const data=await fetchStructuredWebSearch(args);
+    if(typeof data==='string')return data;
         const results = data.results;
         if (results.length === 0) {
             const unavailable = Array.isArray(data.errors) && data.errors.length > 0;
             const detail = unavailable ? data.errors.map(error => `${error.engine}: ${error.message}`).join(' / ').slice(0, 700) : '';
-            return `${unavailable ? 'SEARCH_UNAVAILABLE' : 'SEARCH_EMPTY'}: ${unavailable ? '検索元の障害を伴い、情報を取得できませんでした' : '今回の検索では一致する結果を取得できませんでした'}: ${query}${detail ? `\n${detail}` : ''}\n情報が存在しない証拠ではありません。同じ検索や言い換えを無限に繰り返さず、確認できなければ未確認と伝えて回答を終えてください。`;
+            return `${unavailable ? 'SEARCH_UNAVAILABLE' : 'SEARCH_EMPTY'}: ${unavailable ? '検索元の障害を伴い、情報を取得できませんでした' : '今回の検索では一致する結果を取得できませんでした'}: ${data.query}${detail ? `\n${detail}` : ''}\n情報が存在しない証拠ではありません。同じ検索や言い換えを無限に繰り返さず、確認できなければ未確認と伝えて回答を終えてください。`;
         }
 
         // Preserve the endpoint's structured source/snippet/body distinctions.
@@ -115,11 +126,28 @@ export const webSearchHandler: ToolHandler = async (args) => {
         }
         if (data.searched_at) output.push(`検索日時: ${data.searched_at}`);
         return output.join('\n');
-    } catch (error) {
-        return `SEARCH_ERROR: ${error instanceof Error ? error.message : String(error)}`;
+
+};
+
+/** Publishable references come from structured rows, never links embedded in snippets or pages. */
+export const webSearchEvidenceHandler: ToolHandler = async args => {
+    const data = await fetchStructuredWebSearch(args);
+    if (typeof data === 'string') return data;
+    const results: SearchEvidence['results'] = [];
+    const seen = new Set<string>();
+    for (const row of data.results) {
+        const url = citationUrl(row?.url);
+        if (!url || seen.has(url) || typeof row.title !== 'string') continue;
+        seen.add(url);
+        results.push({ url, title: row.title.slice(0, 160),
+            snippet: typeof row.snippet === 'string' ? row.snippet.slice(0, 650) : '' });
     }
+    if (!results.length) return data.errors?.length ? 'SEARCH_UNAVAILABLE: 検索元が応答しませんでした。'
+        : 'SEARCH_EMPTY: 一致する検索結果がありませんでした。';
+    return { kind: 'web_search_evidence', results,
+        ...(typeof data.markdown === 'string' ? { retrieved_pages: data.markdown.slice(0, 6000) } : {}) } satisfies SearchEvidence;
 };
 
 export const registerWebSearchTool: ChatAIToolRegistrar = (manager) => {
-    manager.registerTool(webSearchDefinition, webSearchHandler);
+    manager.registerTool(webSearchDefinition, webSearchEvidenceHandler);
 };

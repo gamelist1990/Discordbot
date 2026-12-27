@@ -1,3 +1,6 @@
+import { DiscordAnswerError } from '../ai/DiscordAnswer.js';
+import { ResponseModelError } from '../ai/ResponseModel.js';
+import { isStaffAIReplyMessage } from '../ai/StaffAIReplyIngress.js';
 import { CHANNEL_FILE_OUTPUT_POLICY } from '../ai/AIFileOutputPolicy.js';
 import { UNIVERSAL_IMAGE_CREATE_PROMPT, isUniversalImageWorkRequest } from '../../commands/staff/subcommands/UniversalImageSkill.js';
 import fs from 'fs/promises';
@@ -18,7 +21,7 @@ import {
     buildGuildAIPersonalityPrompt,
     ensureGuildAIPersona,
 } from '../ai/GuildAIPersonality.js';
-import type { ResponseApiStreamDelta, ToolExecutionStep } from '../ai/ChatGPTClient.js';
+import { ModelRequestBudget, type ChatOptions, type ResponseApiStreamDelta, type ToolExecutionStep } from '../ai/ChatGPTClient.js';
 import type { OpenAIChatCompletionMessage, OpenAIContentPart } from '../../types/openai.js';
 import { registerChatAIChannelTools } from './tools/index.js';
 import { isChatAITextFileRequest } from './tools/textFiles.js';
@@ -59,12 +62,12 @@ const LEVEL_TOTAL_CHARACTER_LIMITS: Record<0 | 1 | 2 | 3, number> = {
     3: 640_000,
 };
 const IMAGE_FETCH_TIMEOUT_MS = 12_000;
-const STREAM_UPDATE_INTERVAL_MS = 500;
 const TYPING_REFRESH_INTERVAL_MS = 8_000;
 const CONTINUATION_WINDOW_MS = 2 * 60_000;
 const GIF_SAMPLE_FRAME_COUNT = 3;
 const GIF_FRAME_WIDTH = 320;
 const GIF_FRAME_HEIGHT = 240;
+const TURN_FAILURE = '今は返答を作れなかった。少し時間を空けてから呼んでみて。';
 const SILENT_DISCORD_TOOL_NAMES = new Set(['user_memory_edit', 'channel_user_timeout']);
 
 export function resolveChatAIChannelModels(primaryModel: string, fallbackModel?: string): string[] {
@@ -180,6 +183,7 @@ export class ChatAIChannelManager {
             apiEndpoint: config.pexAi.endpoint,
             apiKey: config.pexAi.apiKey || undefined,
             defaultModel: config.pexAi.channelModel || config.pexAi.model,
+            suppressContentDiagnostics: true,
         });
         registerChatAIChannelTools(this.chatManager, this.sandboxPaths, this.memoryFile, this.timeoutFile);
     }
@@ -221,6 +225,7 @@ export class ChatAIChannelManager {
 
     private readonly onMessageCreate = async (message: Message): Promise<void> => {
         if (!this.belongsToConfiguredChannel(message)) return;
+        if(message.reference?.messageId&&await isStaffAIReplyMessage(message))return;
 
         const activeTimeout = await this.getActiveChannelUserTimeout(message.author.id);
         if (activeTimeout) {
@@ -392,11 +397,21 @@ export class ChatAIChannelManager {
         let sandboxSessionId: string | null = null;
         try {
             const memory = await this.loadMemory();
-            const steps = resolveChatAIChannelSteps();
-            const initialPrompt = await this.buildPrompt(history, memory, steps[0].level);
+            const configuredSteps = resolveChatAIChannelSteps();
+            const initialPrompt = await this.buildPrompt(history, memory, configuredSteps[0].level);
+            const hasMedia = initialPrompt.messages.some(message => Array.isArray(message.content)
+                && message.content.some(part => part.type === 'image_url' || part.type === 'video_url'));
+            const steps = hasMedia && config.pexAi.visionModel
+                ? [{ model: config.pexAi.visionModel, level: configuredSteps[0].level }]
+                : configuredSteps;
             const lastBotMessageIndex = history.findLastIndex(message => message.author.bot);
-            const currentUserText = history.slice(lastBotMessageIndex + 1)
-                .filter(message => !message.author.bot).map(message => message.content).join('\n');
+            const pendingHumans = history.slice(lastBotMessageIndex + 1).filter(message => !message.author.bot);
+            const currentUserText = pendingHumans.map(message => message.content).join('\n');
+            const authorMessage = pendingHumans.at(-1);
+            const cacheScope = authorMessage && pendingHumans.every(m => m.author.id === authorMessage.author.id)
+                ? { actor: authorMessage.author.id, guild: this.options.guildId, channel: channel.id,
+                    interaction: authorMessage.id, surface: 'chat' as const }
+                : undefined;
             const forceTextFileTools = isChatAITextFileRequest(currentUserText);
             sandboxSessionId = initialPrompt.sandboxSessionId;
             let messages = initialPrompt.messages;
@@ -419,7 +434,7 @@ export class ChatAIChannelManager {
             let updateChain = Promise.resolve();
             let response = '';
             let toolStep: ToolExecutionStep | null = null;
-            let lastUpdateAt = 0;
+            let toolStarted = false;
 
         const queueStreamingUpdate = (completed: boolean): void => {
             const answerSnapshot = response;
@@ -430,40 +445,33 @@ export class ChatAIChannelManager {
                     responseMessage = await this.createStreamingMessage(channel, formatted);
                     return;
                 }
-                await responseMessage.edit(formatted).catch((error: unknown) => {
+                await responseMessage.edit({content:formatted,allowedMentions:{parse:[]}}).catch((error: unknown) => {
                     Logger.debug('[ChatAIChannel] stream edit failed:', error);
                 });
             });
         };
 
             const handleDelta = (delta: ResponseApiStreamDelta): void => {
-                    // ChatAIChannelでは推論過程を利用・表示せず、回答本文だけを受け取る。
-                    if (delta.type !== 'text') return;
-                    response += delta.text;
-
-                    const now = Date.now();
-                    if (now - lastUpdateAt >= STREAM_UPDATE_INTERVAL_MS) {
-                        lastUpdateAt = now;
-                        queueStreamingUpdate(false);
-                    }
+                if (delta.type === 'text') response += delta.text;
             };
-                const streamOptions = {
-                    model: steps[0].model,
-                    level: steps[0].level,
-                    strictModel: true,
-                    fallbackOnLimitOnly: false,
-                    reasoningEffort: 'none' as const,
-                    temperature: 1.0,
-                    maxTokens: 650,
-                    ...(forceTextFileTools ? { forceToolSequence: ['create_text_file', 'upload_files'] } : {}),
-                    requestLabel: 'chat-ai-channel',
-                    usageContext: { guildId: this.options.guildId, purpose: 'chat-ai' },
-                    onToolStep: (step) => {
-                        // 内部メモリ管理は会話体験の裏側で行い、Discordには
-                        // ツール名・実行中・完了・失敗ステータスを表示しない。
-                        toolStep = SILENT_DISCORD_TOOL_NAMES.has(step.name) ? null : step;
-                        queueStreamingUpdate(false);
-                    },
+            const streamOptions: ChatOptions = {
+                strictModel: true,
+                discordAnswer: true,
+                reasoningEffort: 'none',
+                temperature: 1.0,
+                maxTokens: 1024,
+                maxToolRounds: 6,
+                maxRateLimitRounds: 0,
+                requestBudget: new ModelRequestBudget(8),
+                ...(forceTextFileTools ? { forceToolSequence: ['create_text_file', 'upload_files'] } : {}),
+                staffGemmaPrefixScope: cacheScope,
+                usageContext: { guildId: this.options.guildId, purpose: 'chat-ai' },
+                onToolStep: step => {
+                    toolStarted ||= step.phase === 'started';
+                    if (SILENT_DISCORD_TOOL_NAMES.has(step.name)) return;
+                    toolStep = step;
+                    queueStreamingUpdate(false);
+                },
             };
 
             let lastError: unknown = null;
@@ -501,6 +509,7 @@ export class ChatAIChannelManager {
                     lastError = error;
                     Logger.warn(`[ChatAIChannel] step ${index + 1} failed: model=${step.model} level=${step.level}`);
 
+                    if (toolStarted || error instanceof DiscordAnswerError || error instanceof ResponseModelError) break;
                     if (this.isPayloadTooLargeError(error)) {
                         response = '';
                         toolStep = null;
@@ -528,12 +537,16 @@ export class ChatAIChannelManager {
                             break;
                         } catch (compactError) {
                             lastError = compactError;
+                            if (toolStarted || compactError instanceof DiscordAnswerError || compactError instanceof ResponseModelError) break;
                         }
                     }
                 }
             }
 
-            if (lastError) throw lastError;
+            if (lastError) {
+                // Operations may already have taken effect. Close the same reply without replaying them.
+                response = TURN_FAILURE;
+            }
 
             if (!response) response = 'うまく言葉にできなかった。もう一回呼んで。';
 
@@ -973,7 +986,7 @@ export class ChatAIChannelManager {
     private async createStreamingMessage(channel: GuildTextBasedChannel, content: string): Promise<Message | null> {
         const sendable = channel as any;
         if (typeof sendable.send !== 'function') return null;
-        return await sendable.send(content).catch((error: unknown) => {
+        return await sendable.send({content,allowedMentions:{parse:[]}}).catch((error: unknown) => {
             Logger.debug('[ChatAIChannel] initial stream send failed:', error);
             return null;
         });
@@ -1029,7 +1042,7 @@ export class ChatAIChannelManager {
                 ? 'テキストファイル作成'
                 : toolStep.name === 'upload_files'
                     ? 'ファイル添付'
-                    : `\`${toolStep.name}\``;
+                    : 'ツール';
             const status = toolStep.phase === 'started'
                 ? `🔧 Step ${toolStep.round}: ${toolLabel}を実行中…`
                 : toolStep.phase === 'completed'

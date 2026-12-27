@@ -291,8 +291,8 @@ const OPERATION_TYPES = new Set([
 export const MAX_POSITION = 500;
 
 const ALLOWED_FIELDS: Record<string, Set<string>> = {
-    createCategory: new Set(['type', 'name']),
-    createChannel: new Set(['type', 'name', 'channelType', 'categoryRef', 'topic', 'slowmodeSeconds', 'nsfw']),
+    createCategory: new Set(['type', 'name', 'ref']),
+    createChannel: new Set(['type', 'name', 'ref', 'channelType', 'categoryRef', 'topic', 'slowmodeSeconds', 'nsfw']),
     renameChannel: new Set(['type', 'channelId', 'name']),
     renameCategory: new Set(['type', 'categoryId', 'name']),
     moveChannel: new Set(['type', 'channelId', 'categoryRef']),
@@ -381,9 +381,35 @@ function parseStyleProposal(value: unknown): StyleProposal | undefined {
     return { name, channelFormat, categoryFormat, description, examples };
 }
 
+const PLAN_REF = /^[a-z][a-z0-9_-]{0,39}$/u;
+
+function priorCreateIndex(
+    value: unknown, legacyKey: 'newIndex' | 'index', expected: 'createCategory' | 'createChannel',
+    operations: unknown[], refs: ReadonlyMap<string, number>, current: number,
+    errors: string[], label: string,
+): number | undefined {
+    if (!isRecord(value) || Object.keys(value).length !== 1) {
+        errors.push(`${label}: 参照は newRef または ${legacyKey} のいずれか1つだけで指定してください`);
+        return;
+    }
+    const named = typeof value.newRef === 'string';
+    const index = named ? refs.get(value.newRef as string) : value[legacyKey];
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= current) {
+        errors.push(`${label}: ${named ? 'newRef' : legacyKey} は先行する ${expected} を指す必要があります`);
+        return;
+    }
+    const target = operations[index];
+    if (!isRecord(target) || target.type !== expected) {
+        errors.push(`${label}: ${named ? 'newRef' : legacyKey} は ${expected} 操作を指す必要があります`);
+        return;
+    }
+    return index;
+}
+
 function parseCategoryRef(
     value: unknown,
     operations: unknown[],
+    refs: ReadonlyMap<string, number>,
     currentIndex: number,
     ctx: PlanValidationContext,
     errors: string[],
@@ -397,21 +423,8 @@ function parseCategoryRef(
         }
         return { kind: 'existing', id: value };
     }
-    if (isRecord(value) && typeof value.newIndex === 'number') {
-        const idx = value.newIndex;
-        if (!Number.isInteger(idx) || idx < 0 || idx >= currentIndex) {
-            errors.push(`${label}: 新規カテゴリへの参照（newIndex）が不正です`);
-            return undefined;
-        }
-        const target = operations[idx];
-        if (!isRecord(target) || target.type !== 'createCategory') {
-            errors.push(`${label}: newIndex は createCategory 操作を指す必要があります`);
-            return undefined;
-        }
-        return { kind: 'new', index: idx };
-    }
-    errors.push(`${label}: categoryRef の形式が不正です`);
-    return undefined;
+    const index = priorCreateIndex(value, 'newIndex', 'createCategory', operations, refs, currentIndex, errors, label);
+    return index === undefined ? undefined : {kind:'new', index};
 }
 
 function parseOverwrites(value: unknown, ctx: PlanValidationContext, errors: string[], label: string): PermissionOverwriteSpec[] | undefined {
@@ -492,6 +505,16 @@ export function validatePlan(
         return { ok: false, errors: [`操作は最大${MAX_PLAN_OPERATIONS}件までです（出力は${raw.operations.length}件でした）。依頼の対象範囲を絞ってください`] };
     }
     const rawOps = raw.operations;
+    const refs = new Map<string, number>();
+    rawOps.forEach((op, index) => {
+        if (!isRecord(op) || (op.type !== 'createCategory' && op.type !== 'createChannel') || !('ref' in op)) return;
+        if (typeof op.ref !== 'string' || !PLAN_REF.test(op.ref)) {
+            errors.push(`operations[${index}]: ref は小文字の英字で始まる英小文字・数字・ハイフン・下線（40文字以内）です`);
+        } else if (refs.has(op.ref)) {
+            errors.push(`operations[${index}]: 作成操作の ref が重複しています`);
+        } else refs.set(op.ref, index);
+    });
+    if (errors.length) return {ok:false, errors};
     const operations: ServerBuilderOperation[] = [];
     const droppedNoops: DroppedNoopOperation[] = [];
     // 同名リネームを取り除いても、作成操作への参照（newIndex / targetRef）が最終プラン内の
@@ -536,7 +559,7 @@ export function validatePlan(
                     errors.push(`${label}: channelType は text / voice / announcement のいずれかです`);
                     break;
                 }
-                const categoryRef = parseCategoryRef(op.categoryRef, rawOps, i, ctx, errors, label);
+                const categoryRef = parseCategoryRef(op.categoryRef, rawOps, refs, i, ctx, errors, label);
                 if (categoryRef === undefined) break;
                 if (op.topic !== undefined && (typeof op.topic !== 'string' || op.topic.length > MAX_TOPIC_LENGTH)) {
                     errors.push(`${label}: topic は${MAX_TOPIC_LENGTH}文字以内です`);
@@ -599,7 +622,7 @@ export function validatePlan(
                     errors.push(`${label}: 存在しないチャンネルIDが指定されています`);
                     break;
                 }
-                const categoryRef = parseCategoryRef(op.categoryRef, rawOps, i, ctx, errors, label);
+                const categoryRef = parseCategoryRef(op.categoryRef, rawOps, refs, i, ctx, errors, label);
                 if (categoryRef === undefined || categoryRef === null) {
                     if (categoryRef === null) errors.push(`${label}: 移動先カテゴリが必要です`);
                     break;
@@ -645,14 +668,10 @@ export function validatePlan(
                         break;
                     }
                     targetId = op.targetId;
-                } else if (isRecord(op.targetRef) && typeof op.targetRef.index === 'number') {
-                    const idx = op.targetRef.index;
-                    const target = Number.isInteger(idx) && idx >= 0 && idx < i ? rawOps[idx] : null;
+                } else if (op.targetRef !== undefined) {
                     const expected = op.targetKind === 'channel' ? 'createChannel' : 'createCategory';
-                    if (!isRecord(target) || target.type !== expected) {
-                        errors.push(`${label}: targetRef は先行する ${expected} 操作を指す必要があります`);
-                        break;
-                    }
+                    const idx = priorCreateIndex(op.targetRef, 'index', expected, rawOps, refs, i, errors, label);
+                    if (idx === undefined) break;
                     targetRef = { index: finalIndexByRawIndex.get(idx) ?? idx };
                 } else {
                     errors.push(`${label}: targetId か targetRef のいずれかが必要です`);
@@ -825,16 +844,18 @@ export function buildPlanMessages(input: {
             ? '{"version":1,"summary":"プランの要約（日本語、100字以内）","styleProposal":{"name":"スタイル名","channelFormat":"チャンネル名の書式","categoryFormat":"カテゴリ名の書式","description":"スタイルの説明","examples":["具体例1","具体例2","具体例3"]},"operations":[操作の配列（最大30件）]}'
             : '{"version":1,"summary":"プランの要約（日本語、100字以内）","operations":[操作の配列（最大30件）]}',
         '操作は次のいずれかだけ:',
-        '- {"type":"createCategory","name":"カテゴリ名"}',
-        '- {"type":"createChannel","name":"チャンネル名","channelType":"text|voice|announcement","categoryRef":null | "既存カテゴリID" | {"newIndex":同一プラン内のcreateCategoryのindex},"topic":"任意","slowmodeSeconds":0〜21600,"nsfw":false}',
+        '- {"type":"createCategory","ref":"cat_events","name":"カテゴリ名"}',
+        '- {"type":"createChannel","ref":"ch_events","name":"チャンネル名","channelType":"text|voice|announcement","categoryRef":null | "既存カテゴリID" | {"newRef":"cat_events"},"topic":"任意","slowmodeSeconds":0〜21600,"nsfw":false}',
         '- {"type":"renameChannel","channelId":"既存ID","name":"新しい名前"}',
         '- {"type":"renameCategory","categoryId":"既存ID","name":"新しい名前"}',
-        '- {"type":"moveChannel","channelId":"既存ID","categoryRef":"既存カテゴリID" | {"newIndex":数値}}',
+        '- {"type":"moveChannel","channelId":"既存ID","categoryRef":"既存カテゴリID" | {"newRef":"cat_events"}}',
         '- {"type":"setTopic","channelId":"既存ID","topic":"トピック"}',
         '- {"type":"setSlowmode","channelId":"既存ID","seconds":0〜21600}',
-        '- {"type":"setPermissions","targetKind":"channel|category","targetId":"既存ID" または "targetRef":{"index":先行する作成操作のindex},"overwrites":[{"targetKind":"everyone|role","roleId":"roleのとき必須","allow":["権限名"],"deny":["権限名"]}]}',
+        '- {"type":"setPermissions","targetKind":"channel|category","targetId":"既存ID" または "targetRef":{"newRef":"先行する対象のref"},"overwrites":[{"targetKind":"everyone|role","roleId":"roleのとき必須","allow":["権限名"],"deny":["権限名"]}]}',
         '- {"type":"setPosition","targetKind":"channel|category","targetId":"既存ID","position":0〜500の整数} （並び替え。positionはDiscord表示順の実態値）',
         '- {"type":"syncPermissions","channelId":"既存ID"} （チャンネルの権限を所属カテゴリに同期する。対象は parentId がカテゴリ ID と一致するチャンネルだけ。parentId が null のチャンネルには絶対に使わないこと（検証で却下される））',
+        '新規作成先を参照する場合は番号を使わない。先に createCategory / createChannel を置いて一意な ref（英小文字で始まる40文字以内のキー）を付け、その値を newRef にそのまま入れる。キーは表示名やDiscord IDではない。複数の子チャンネルが同じ親なら同じ newRef を使う。',
+        '例: [{"type":"createCategory","ref":"cat_events","name":"イベント"},{"type":"createChannel","name":"予定","channelType":"text","categoryRef":{"newRef":"cat_events"}}]',
         'カテゴリ側の権限調整は setPermissions の targetKind:"category" で行うこと。チャンネルの同期を外したい場合は、そのチャンネルへの setPermissions で個別の上書きを設定すること（同期解除専用操作はない）。',
         '',
         '件数の規律（最重要）:',
@@ -913,6 +934,7 @@ export function buildPlanMessages(input: {
             input.repair.previousOutput.slice(0, 10000),
             '</previous-plan>',
             '',
+            '参照の却下を直すときは番号を振り直さない。元の依頼に合う作成操作に ref を付け、対応する newRef に置き換える。移動先や権限対象は推測で別の対象に変えない。',
             '上記の却下理由をすべて解消した修正プランJSONだけを出力してください。',
         );
     } else {

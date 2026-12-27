@@ -92,7 +92,7 @@ function imageSourceUrls(message: Message): string[] {
 
 export async function loadStaffReplyImageParts(
     messages: Message[],
-    fetchImage: typeof fetch = fetch,
+    fetchImage: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch> = fetch,
 ): Promise<{ imageParts: OpenAIContentPart[]; failed: number }> {
     const parts: OpenAIContentPart[] = [];
     let failed = 0;
@@ -170,7 +170,7 @@ export function describeStaffReplyChain(messages: Message[]): string {
 export async function buildStaffVisualReplyContext(
     message: Message,
     fetchReferenced?: (message: Message, referenceId: string) => Promise<Message>,
-    fetchImage?: typeof fetch,
+    fetchImage?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>,
 ): Promise<{ text: string; imageParts: OpenAIContentPart[]; failed: number }> {
     const chain = await resolveStaffReplyChain(message, fetchReferenced);
     const pixels = await loadStaffReplyImageParts(chain, fetchImage);

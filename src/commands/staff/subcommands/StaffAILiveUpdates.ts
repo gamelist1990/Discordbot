@@ -35,6 +35,17 @@ export class StaffAILiveUpdates<T> {
         this.pump();
     }
 
+    /** Wait for the queued snapshot without closing the live reply. */
+    async flush(): Promise<boolean> {
+        if(this.closed||this.failed) return false;
+        if(this.sending||this.milestones.length||this.latest!==undefined) {
+            const drained=new Promise<void>(resolve=>this.waiters.push(resolve));
+            this.pump();
+            await drained;
+        }
+        return !this.failed&&!this.closed;
+    }
+
     /** Drain actual tool transitions before the caller writes the final response. */
     finish(discardPending = false): Promise<void> {
         this.closed = true;

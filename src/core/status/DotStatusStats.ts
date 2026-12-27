@@ -16,6 +16,7 @@ export type DotGenerationKind = 'dot' | 'staff' | 'subagent';
 
 export interface DotGenerationContext {
     kind: DotGenerationKind;
+    activity?: 'lookup' | 'reading' | 'thinking';
     guildId?: string | null;
     guildName?: string | null;
     channelId?: string | null;
@@ -55,6 +56,7 @@ export interface DotActiveGenerationView {
     startedAt: number;
     elapsedMs: number;
     prefill: DotPrefillView | null;
+    phase?: 'starting' | 'input' | 'output' | 'lookup' | 'reading' | 'thinking';
     /** 直近のストリーム受信速度（チャンク/秒、受信差分）。トークン数ではない。 */
     decodeChunksPerSecond: number | null;
 }
@@ -78,6 +80,7 @@ export interface DotStatusTotals {
 export interface DotStatusSnapshot {
     now: number;
     active: DotActiveGenerationView | null;
+    activeCount?: number;
     recent: DotRecentAverages;
     totals: DotStatusTotals;
     model: string | null;
@@ -86,6 +89,8 @@ export interface DotStatusSnapshot {
 
 interface GenerationSample {
     kind: DotGenerationKind;
+    guildId?: string | null;
+    model?: string | null;
     prefillTokensPerSecond?: number;
     decodeTokensPerSecond?: number;
     latencyMs?: number;
@@ -156,6 +161,8 @@ export class DotGenerationHandle {
         readonly startedAt: number,
     ) {}
 
+    noteActivity(activity: DotGenerationContext['activity']): void { if (!this.finished) this.context.activity = activity; }
+
     /** 実 prefill 進捗（Strata の done/total）。速度は前回サンプルとの差分からのみ求める。 */
     notePrefill(progress: { done: number; total: number; layer?: { index: number; count: number } }, now = Date.now()): void {
         if (this.finished) return;
@@ -215,6 +222,7 @@ export class DotGenerationHandle {
             startedAt: this.startedAt,
             elapsedMs: Math.max(0, now - this.startedAt),
             prefill: this.prefill ? { ...this.prefill } : null,
+            phase: this.context.activity??(this.decodeSample ? 'output' : this.prefill ? 'input' : 'starting'),
             decodeChunksPerSecond: this.decodeSample?.rate ?? null,
         };
     }
@@ -283,6 +291,8 @@ export class DotStatusTracker {
 
         this.samples.push({
             kind: handle.context.kind,
+            guildId: handle.context.guildId,
+            model: usage?.model ?? handle.context.model,
             ...(prefillTokensPerSecond !== undefined ? { prefillTokensPerSecond } : {}),
             ...(decodeTokensPerSecond !== undefined ? { decodeTokensPerSecond } : {}),
             latencyMs: Math.max(0, now - handle.startedAt),
@@ -306,26 +316,29 @@ export class DotStatusTracker {
         if (usage?.model) this.lastModel = usage.model;
     }
 
-    snapshot(now = Date.now(), uptimeMs = now - this.startedAt): DotStatusSnapshot {
-        const activeHandle = [...this.active.values()].sort((a, b) => b.startedAt - a.startedAt)[0];
-        const prefillValues = this.samples.map(sample => sample.prefillTokensPerSecond)
+    snapshot(now = Date.now(), uptimeMs = now - this.startedAt, guildId?: string): DotStatusSnapshot {
+        const active = [...this.active.values()].filter(h=>!guildId||h.context.guildId===guildId);
+        const activeHandle = active.sort((a,b)=>b.startedAt-a.startedAt)[0];
+        const samples=guildId?this.samples.filter(s=>s.guildId===guildId):this.samples;
+        const prefillValues = samples.map(sample => sample.prefillTokensPerSecond)
             .filter((value): value is number => value !== undefined);
-        const decodeValues = this.samples.map(sample => sample.decodeTokensPerSecond)
+        const decodeValues = samples.map(sample => sample.decodeTokensPerSecond)
             .filter((value): value is number => value !== undefined);
-        const latencyValues = this.samples.map(sample => sample.latencyMs)
+        const latencyValues = samples.map(sample => sample.latencyMs)
             .filter((value): value is number => value !== undefined);
         return {
             now,
             active: activeHandle ? activeHandle.view(now) : null,
+            activeCount:active.length,
             recent: {
-                sampleCount: this.samples.length,
+                sampleCount: samples.length,
                 windowSize: this.windowSize,
                 prefillTokensPerSecond: average(prefillValues),
                 decodeTokensPerSecond: average(decodeValues),
                 latencyMs: average(latencyValues),
             },
             totals: { ...this.totals },
-            model: this.lastModel,
+            model: activeHandle?.context.model ?? (guildId?(samples.at(-1)?.model??null):this.lastModel),
             uptimeMs: Math.max(0, uptimeMs),
         };
     }

@@ -99,7 +99,9 @@ export function buildLfmModerationRequest(text: string, images: string[], custom
         temperature: 0,
         // Thinking is enabled in LFM3; reserve output space for the final JSON.
         max_tokens: 896,
-        reasoning_effort: 'low',
+        ...((config.pexAi.contentSafetyModel || LFM3_MODEL).toLowerCase().includes('bolt')
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : { reasoning_effort: 'low' }),
         response_format: { type: 'json_schema', json_schema: { name: 'moderation_verdict', strict: true, schema } },
         messages: [
             { role: 'system', content: buildLfmInstructions(customRules, scoring) },
@@ -123,7 +125,7 @@ async function classifySingleWithLfm(text: string, frames: string[], timeoutMs: 
         let response: Response;
         let data: any;
         try {
-            response = await fetch(`${config.pexAi.endpoint.replace(/\/$/, '')}/chat/completions`, {
+            response = await fetch(`${(config.pexAi.contentSafetyEndpoint || config.pexAi.endpoint).replace(/\/$/, '')}/chat/completions`, {
                 method: 'POST', signal: AbortSignal.timeout(Math.max(1, timeoutMs - (Date.now() - start))), headers: {
                     'Content-Type': 'application/json',
                     ...(config.pexAi.apiKey ? { Authorization: `Bearer ${config.pexAi.apiKey}` } : {}),
@@ -230,7 +232,7 @@ export function buildBatchModerationRequest(posts: BatchRequestPost[], customRul
     const verdict = verdictSchema(scoring);
     return {
         model: config.pexAi.contentSafetyModel || LFM3_MODEL, stream: false, temperature: 0,
-        max_tokens: Math.min(3200, Math.max(896, 640 * posts.length)), reasoning_effort: 'low',
+        max_tokens: Math.min(3200, Math.max(896, 640 * posts.length)), ...((config.pexAi.contentSafetyModel || LFM3_MODEL).toLowerCase().includes('bolt') ? { chat_template_kwargs: { enable_thinking: false } } : { reasoning_effort: 'low' }),
         response_format: { type: 'json_schema', json_schema: { name: 'moderation_batch_verdicts', strict: true, schema: {
             type: 'object', properties: { results: { type: 'array', minItems: posts.length, maxItems: posts.length, items: {
                 ...verdict, properties: { ...verdict.properties, post: { type: 'integer', minimum: 1, maximum: posts.length } },
@@ -320,7 +322,7 @@ async function runBatch(posts: PendingPost[]): Promise<void> {
         const batchDeadline = Math.floor(deadline - fallbackBudget);
         const release = await acquireModelSlot(batchDeadline);
         try {
-            const response = await fetch(`${config.pexAi.endpoint.replace(/\/$/, '')}/chat/completions`, {
+            const response = await fetch(`${(config.pexAi.contentSafetyEndpoint || config.pexAi.endpoint).replace(/\/$/, '')}/chat/completions`, {
                 method: 'POST', signal: AbortSignal.timeout(Math.max(1, batchDeadline - Date.now())),
                 headers: { 'Content-Type': 'application/json', ...(config.pexAi.apiKey ? { Authorization: `Bearer ${config.pexAi.apiKey}` } : {}) },
                 // Per-post conversationContext is intentionally reserved for fallback;

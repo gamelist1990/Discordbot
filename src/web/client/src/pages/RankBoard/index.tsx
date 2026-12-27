@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useMemo } from "react";
+import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAppToast } from "../../AppToastProvider";
 import styles from "./RankBoard.module.css";
 
@@ -40,11 +40,10 @@ interface GuildInfo {
 
 type TabType = "top" | "all" | "byrank";
 
+const DEFAULT_AVATAR = "https://cdn.discordapp.com/embed/avatars/0.png";
+
 const RankBoard: React.FC = () => {
-  const { guildId, panelId } = useParams<{
-    guildId: string;
-    panelId: string;
-  }>();
+  const { guildId, panelId } = useParams<{ guildId: string; panelId: string }>();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [guild, setGuild] = useState<GuildInfo | null>(null);
@@ -52,228 +51,111 @@ const RankBoard: React.FC = () => {
   const [preset, setPreset] = useState<RankPreset | null>(null);
   const [topRankings, setTopRankings] = useState<RankEntry[]>([]);
   const [allRankings, setAllRankings] = useState<RankEntry[]>([]);
-  const [rankingsByRank, setRankingsByRank] = useState<
-    Map<string, RankEntry[]>
-  >(new Map());
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabType>("top");
   const [searchQuery, setSearchQuery] = useState("");
-  const [collapsedSections, setCollapsedSections] = useState<
-    Record<string, boolean>
-  >({});
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   useAppToast();
 
   useEffect(() => {
-    if (guildId && panelId) {
-      fetchRankBoard();
-    }
-  }, [guildId, panelId]);
+    if (!guildId || !panelId) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
 
-  useEffect(() => {
-    const key = `rankCollapsed:${guildId}:${panelId}`;
-    try {
-      if (guildId && panelId) {
-        const raw = localStorage.getItem(key);
-        if (raw) setCollapsedSections(JSON.parse(raw));
-      }
-    } catch (e) {
-      // ignore
-    }
-  }, [guildId, panelId]);
+    fetch(`/api/rank/panel/${guildId}/${panelId}`)
+      .then(async panelRes => {
+        if (!panelRes.ok) throw new Error("ランキングデータが見つかりません");
+        const panelData = await panelRes.json();
+        if (!active) return;
+        setGuild(panelData.guild);
+        setPanel(panelData.panel);
+        setPreset(panelData.preset);
+        setTopRankings(panelData.leaderboard || []);
 
-  useEffect(() => {
-    const key = `rankCollapsed:${guildId}:${panelId}`;
-    try {
-      if (guildId && panelId)
-        localStorage.setItem(key, JSON.stringify(collapsedSections));
-    } catch (e) {}
-  }, [collapsedSections, guildId, panelId]);
-
-  const toggleCollapse = (name: string) => {
-    setCollapsedSections((prev) => ({ ...prev, [name]: !prev[name] }));
-  };
-
-  const fetchRankBoard = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // パネルレスポンスにはランキングデータも含まれている
-      const panelRes = await fetch(`/api/rank/panel/${guildId}/${panelId}`);
-
-      if (!panelRes.ok) {
-        throw new Error("ランキングデータが見つかりません");
-      }
-
-      const panelData = await panelRes.json();
-
-      setGuild(panelData.guild);
-      setPanel(panelData.panel);
-      setPreset(panelData.preset);
-      setTopRankings(panelData.leaderboard || []);
-
-      // 全体ランキングを取得
-      const allRes = await fetch(
-        `/api/rank/leaderboard/${guildId}?preset=${panelData.panel.preset}&limit=1000`,
-      );
-      if (allRes.ok) {
-        const allData = await allRes.json();
-        setAllRankings(allData.leaderboard || []);
-
-        // ランク別ランキングを生成
-        const byRank = new Map<string, RankEntry[]>();
-        if (panelData.preset && panelData.preset.ranks) {
-          panelData.preset.ranks.forEach((r: any) => {
-            byRank.set(r.name, []);
-          });
+        const allRes = await fetch(
+          `/api/rank/leaderboard/${guildId}?preset=${encodeURIComponent(panelData.panel.preset)}&limit=1000`
+        );
+        if (allRes.ok && active) {
+          const allData = await allRes.json();
+          setAllRankings(allData.leaderboard || []);
         }
-        (allData.leaderboard || []).forEach((entry: RankEntry) => {
-          if (byRank.has(entry.rank)) {
-            const arr = byRank.get(entry.rank)!;
-            arr.push(entry);
-          }
-        });
-        setRankingsByRank(byRank);
-      }
-    } catch (err) {
-      console.error("Failed to fetch rank board:", err);
-      setError("ランキングデータの取得に失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  };
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : "ランキングデータの取得に失敗しました");
+      })
+      .finally(() => { if (active) setLoading(false); });
 
-  const getRankNumber = (index: number) => {
-    return `${index + 1}`;
-  };
+    return () => { active = false; };
+  }, [guildId, panelId]);
 
-  const formatDate = (dateString: string | undefined) => {
+  const formatDate = (dateString?: string) => {
     if (!dateString) return "未取得";
-    try {
-      const date = new Date(dateString);
-      if (isNaN(date.getTime())) return "未取得";
-      return date.toLocaleString("ja-JP", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-    } catch {
-      return "未取得";
-    }
-  };
-
-  const getAvatarUrl = (userId: string, avatar?: string) => {
-    if (!avatar) return "https://cdn.discordapp.com/embed/avatars/0.png";
-    if (/^https?:\/\//.test(avatar)) return avatar;
-
-    const isAnimated = avatar.startsWith("a_");
-    const ext = isAnimated ? "gif" : "png";
-    return `https://cdn.discordapp.com/avatars/${userId}/${avatar}.${ext}?size=64`;
-  };
-
-  const getGuildIconUrl = (
-    guildId: string,
-    icon?: string | null,
-    iconURL?: string | null,
-  ) => {
-    const resolvedIcon = icon || iconURL;
-    if (!resolvedIcon) return "";
-    if (/^https?:\/\//.test(resolvedIcon)) return resolvedIcon;
-    return `https://cdn.discordapp.com/icons/${guildId}/${resolvedIcon}.png`;
-  };
-
-  const renderRankingsList = (
-    rankings: RankEntry[],
-    startIndex: number = 0,
-  ) => {
-    const visible = rankings
-      .map((entry, index) => ({ entry, index }))
-      .filter(({ entry }) =>
-        `${entry.username} ${entry.userId}`
-          .toLowerCase()
-          .includes(searchQuery.trim().toLowerCase()),
-      );
-    if (visible.length === 0) {
-      return (
-        <div className={styles.empty}>
-          <span
-            className="material-icons"
-            style={{ fontSize: "48px", marginBottom: "16px" }}
-          >
-            leaderboard
-          </span>
-          <p>このビューにランキングデータがありません</p>
-        </div>
-      );
-    }
-
-    return visible.map(({ entry, index }) => {
-      const rankClass =
-        startIndex + index === 0
-          ? styles.rank1
-          : startIndex + index === 1
-            ? styles.rank2
-            : startIndex + index === 2
-              ? styles.rank3
-              : styles.rankOther;
-
-      return (
-        <div
-          key={`${entry.userId}-${startIndex + index}`}
-          className={styles.rankEntry}
-        >
-          <div className={`${styles.rankPosition} ${rankClass}`}>
-            <span>{getRankNumber(startIndex + index)}</span>
-          </div>
-
-          <div className={styles.userInfo}>
-            <img
-              src={getAvatarUrl(entry.userId, entry.avatar)}
-              alt={entry.username}
-              className={styles.avatar}
-              onError={(e) => {
-                e.currentTarget.src =
-                  "https://cdn.discordapp.com/embed/avatars/0.png";
-              }}
-            />
-            <div className={styles.userDetails}>
-              <span className={styles.username}>{entry.username}</span>
-              <span className={styles.userId}>ID: {entry.userId}</span>
-            </div>
-          </div>
-
-          <div className={styles.rankInfo}>
-            <div
-              className={styles.rankBadge}
-              style={
-                {
-                  "--rank-color": entry.rankColor || "var(--app-ink-soft)",
-                } as React.CSSProperties
-              }
-            >
-              {entry.rank}
-            </div>
-            <div className={styles.xpInfo}>
-              <span className={styles.xpValue}>
-                {entry.xp.toLocaleString()}
-              </span>
-              <span className={styles.xpLabel}>XP</span>
-            </div>
-          </div>
-        </div>
-      );
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return "未取得";
+    return date.toLocaleString("ja-JP", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
     });
   };
 
+  const sourceList = allRankings.length > 0 ? allRankings : topRankings;
+  const maxXp = useMemo(() => Math.max(1, ...sourceList.map(e => e.xp || 0)), [sourceList]);
+  const avgXp = useMemo(() => {
+    if (!sourceList.length) return 0;
+    return Math.round(sourceList.reduce((sum, e) => sum + (e.xp || 0), 0) / sourceList.length);
+  }, [sourceList]);
+
+  const podiumEntries = useMemo(() => sourceList.slice(0, 3), [sourceList]);
+
+  const filteredList = useMemo(() => {
+    const base = activeTab === "top" ? topRankings : sourceList;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(e =>
+      e.username.toLowerCase().includes(q) || (e.rank || "").toLowerCase().includes(q)
+    );
+  }, [activeTab, topRankings, sourceList, searchQuery]);
+
+  const rankIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    sourceList.forEach((e, idx) => map.set(e.userId, idx + 1));
+    return map;
+  }, [sourceList]);
+
+  const tiersWithMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const groups = new Map<string, RankEntry[]>();
+    (preset?.ranks || []).forEach(r => groups.set(r.name, []));
+    sourceList.forEach(entry => {
+      if (q && !entry.username.toLowerCase().includes(q) && !entry.rank.toLowerCase().includes(q)) return;
+      const list = groups.get(entry.rank) || [];
+      list.push(entry);
+      groups.set(entry.rank, list);
+    });
+    return Array.from(groups.entries())
+      .map(([name, members]) => {
+        const meta = preset?.ranks?.find(r => r.name === name);
+        return { name, meta, members };
+      })
+      .filter(t => t.members.length > 0);
+  }, [preset, sourceList, searchQuery]);
+
+  const guildIcon = (() => {
+    const raw = guild?.icon || guild?.iconURL;
+    if (!raw || !guild?.id) return "";
+    if (/^https?:\/\//.test(raw)) return raw;
+    return `https://cdn.discordapp.com/icons/${guild.id}/${raw}.png?size=128`;
+  })();
+
   if (loading) {
     return (
-      <div className={styles.container}>
-        <div className={styles.loading}>
-          <div className={styles.spinner}></div>
-          <p>ランキングデータを読み込み中...</p>
+      <div className={styles.page}>
+        <div className={styles.stateBox}>
+          <span className="material-icons" style={{ fontSize: 36 }}>hourglass_top</span>
+          <p>ランキングボードを読み込んでいます…</p>
         </div>
       </div>
     );
@@ -281,17 +163,12 @@ const RankBoard: React.FC = () => {
 
   if (error || !guild || !panel) {
     return (
-      <div className={styles.container}>
-        <div className={styles.error}>
-          <span className="material-icons" aria-hidden="true">
-            error
-          </span>
-          <h2>エラー</h2>
-          <p>{error || "ランキングデータが見つかりません"}</p>
-          <button
-            className={styles.backBtn}
-            onClick={() => navigate(`/rank/${guildId}`)}
-          >
+      <div className={styles.page}>
+        <div className={styles.stateBox}>
+          <span className="material-icons" style={{ fontSize: 42, color: "var(--app-danger)" }}>error_outline</span>
+          <h2>ランキングを取得できませんでした</h2>
+          <p>{error || "データが存在しません"}</p>
+          <button type="button" className={styles.secondaryBtn} onClick={() => navigate(`/rank/${guildId || ""}`)}>
             戻る
           </button>
         </div>
@@ -299,198 +176,243 @@ const RankBoard: React.FC = () => {
     );
   }
 
+  // Podium display order on desktop: [2nd, 1st, 3rd]
+  const podiumVisual = podiumEntries.length === 3
+    ? [
+        { entry: podiumEntries[1], rank: 2, cls: styles.podiumSecond, medalCls: styles.medal2 },
+        { entry: podiumEntries[0], rank: 1, cls: styles.podiumFirst, medalCls: styles.medal1 },
+        { entry: podiumEntries[2], rank: 3, cls: styles.podiumThird, medalCls: styles.medal3 },
+      ]
+    : podiumEntries.map((entry, idx) => ({
+        entry,
+        rank: idx + 1,
+        cls: idx === 0 ? styles.podiumFirst : idx === 1 ? styles.podiumSecond : styles.podiumThird,
+        medalCls: idx === 0 ? styles.medal1 : idx === 1 ? styles.medal2 : styles.medal3,
+      }));
+
   return (
-    <div className={styles.container}>
-      <header className={styles.hero}>
-        <button
-          className={styles.breadcrumb}
-          type="button"
-          onClick={() => navigate(`/rank/${guildId}`)}
-        >
-          <span className="material-icons" aria-hidden="true">
-            arrow_back
-          </span>
-          ランキング一覧
-        </button>
-        <div className={styles.boardHeading}>
-          <div className={styles.boardIdentity}>
-            {(guild.icon || guild.iconURL) && (
-              <img
-                src={getGuildIconUrl(guild.id, guild.icon, guild.iconURL)}
-                alt=""
-                className={styles.guildIcon}
-              />
+    <div className={styles.page}>
+      <section className={styles.hero}>
+        <div className={styles.heroMain}>
+          <button type="button" className={styles.backLink} onClick={() => navigate(`/rank/${guild.id}`)}>
+            <span className="material-icons" style={{ fontSize: 16 }}>arrow_back</span>
+            {guild.name} のパネル一覧
+          </button>
+          <div className={styles.heroTitleRow}>
+            {guildIcon ? (
+              <img src={guildIcon} alt={guild.name} className={styles.guildAvatar} />
+            ) : (
+              <div className={styles.guildAvatarFallback}>{guild.name.slice(0, 1)}</div>
             )}
             <div>
-              <span className={styles.eyebrow}>{guild.name}</span>
-              <h1 className={styles.heroTitle}>{panel.preset} ランキング</h1>
-              <p className={styles.heroSubtitle}>
-                {preset?.description || "日々の会話と活動の記録。"}
-              </p>
+              <span className={styles.eyebrow}>
+                <span className="material-icons" style={{ fontSize: 14 }}>emoji_events</span>
+                {guild.name}
+              </span>
+              <h1>{panel.preset} ランキング</h1>
             </div>
           </div>
-          <div className={styles.updateInfo}>
-            <span>最終更新</span>
-            <time>{formatDate(panel.lastUpdate)}</time>
-          </div>
+          {preset?.description ? <p className={styles.heroSub}>{preset.description}</p> : null}
         </div>
-        {topRankings.length > 0 && (
-          <section className={styles.leaders} aria-label="上位メンバー">
-            {topRankings.slice(0, 3).map((entry, index) => (
-              <div key={entry.userId} className={styles.leader}>
-                <span className={styles.leaderNumber}>0{index + 1}</span>
-                <img
-                  src={getAvatarUrl(entry.userId, entry.avatar)}
-                  alt=""
-                  className={styles.avatar}
-                />
-                <div className={styles.leaderDetails}>
-                  <span>{entry.username}</span>
-                  <strong>
-                    {entry.xp.toLocaleString()} <small>XP</small>
-                  </strong>
-                </div>
-              </div>
-            ))}
-          </section>
-        )}
-      </header>
+        <div className={styles.heroActions}>
+          <Link to={`/library/${guild.id}`} className={styles.secondaryBtn}>
+            <span className="material-icons" style={{ fontSize: 18 }}>local_library</span>
+            日記図書館
+          </Link>
+        </div>
+      </section>
 
-      <div className={styles.mainContent}>
-        {/* タブメニュー */}
-        <div className={styles.toolbar}>
-          <div
-            className={styles.tabContainer}
-            aria-label="ランキングの表示切り替え"
+      <section className={styles.statsStrip} aria-label="ランキング統計">
+        <div className={styles.statCard}>
+          <span>参加メンバー</span>
+          <strong>{sourceList.length.toLocaleString()} 人</strong>
+        </div>
+        <div className={styles.statCard}>
+          <span>トップ XP</span>
+          <strong>{(sourceList[0]?.xp ?? 0).toLocaleString()}</strong>
+        </div>
+        <div className={styles.statCard}>
+          <span>平均 XP</span>
+          <strong>{avgXp.toLocaleString()}</strong>
+        </div>
+        <div className={styles.statCard}>
+          <span>最終更新</span>
+          <strong>{formatDate(panel.lastUpdate)}</strong>
+        </div>
+      </section>
+
+      {/* Top 3 Podium */}
+      {!searchQuery.trim() && podiumVisual.length > 0 ? (
+        <section className={styles.podium} aria-label="トップ3表彰台">
+          {podiumVisual.map(({ entry, rank, cls, medalCls }) => (
+            <Link key={entry.userId} to={`/profile/${entry.userId}`} className={`${styles.podiumCard} ${cls}`}>
+              <span className={`${styles.medalBadge} ${medalCls}`}>
+                <span className="material-icons" style={{ fontSize: 15 }}>
+                  {rank === 1 ? "workspace_premium" : "military_tech"}
+                </span>
+                #{rank}
+              </span>
+              <img
+                src={entry.avatar || DEFAULT_AVATAR}
+                alt={entry.username}
+                className={styles.podiumAvatar}
+                onError={e => { e.currentTarget.src = DEFAULT_AVATAR; }}
+              />
+              <div className={styles.podiumName}>{entry.username}</div>
+              <span className={styles.rankPill} style={{ display: "inline-flex" }}>
+                <span className={styles.rankDot} style={{ background: entry.rankColor || "var(--app-accent)" }} />
+                {entry.rank}
+              </span>
+              <div className={styles.podiumXp}>
+                {(entry.xp || 0).toLocaleString()} <small style={{ fontSize: "0.75rem", color: "var(--app-ink-muted)" }}>XP</small>
+              </div>
+            </Link>
+          ))}
+        </section>
+      ) : null}
+
+      <div className={styles.toolbar}>
+        <div className={styles.tabs} role="tablist" aria-label="表示モード">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "top"}
+            className={`${styles.tabBtn} ${activeTab === "top" ? styles.tabBtnActive : ""}`}
+            onClick={() => setActiveTab("top")}
           >
-            <button
-              className={`${styles.tabButton} ${activeTab === "top" ? styles.tabActive : ""}`}
-              onClick={() => setActiveTab("top")}
-              aria-pressed={activeTab === "top"}
-            >
-              <span className="material-icons" aria-hidden="true">
-                military_tech
-              </span>
-              トップ {panel.topCount || 10}
-            </button>
-            <button
-              className={`${styles.tabButton} ${activeTab === "all" ? styles.tabActive : ""}`}
-              onClick={() => setActiveTab("all")}
-              aria-pressed={activeTab === "all"}
-            >
-              <span className="material-icons" aria-hidden="true">
-                leaderboard
-              </span>
-              全体ランキング
-            </button>
-            <button
-              className={`${styles.tabButton} ${activeTab === "byrank" ? styles.tabActive : ""}`}
-              onClick={() => setActiveTab("byrank")}
-              aria-pressed={activeTab === "byrank"}
-            >
-              <span className="material-icons" aria-hidden="true">
-                category
-              </span>
-              ランク別
-            </button>
-          </div>
-
-          <label className={styles.searchBox}>
-            <span className="material-icons" aria-hidden="true">
-              search
-            </span>
-            <input
-              aria-label="メンバーを検索"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="メンバーを検索"
-            />
-          </label>
+            トップ {panel.topCount || 10}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "all"}
+            className={`${styles.tabBtn} ${activeTab === "all" ? styles.tabBtnActive : ""}`}
+            onClick={() => setActiveTab("all")}
+          >
+            全体 ({sourceList.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "byrank"}
+            className={`${styles.tabBtn} ${activeTab === "byrank" ? styles.tabBtnActive : ""}`}
+            onClick={() => setActiveTab("byrank")}
+          >
+            ランク別
+          </button>
         </div>
-        {activeTab !== "byrank" && (
-          <div className={styles.tableHeading}>
-            <span>順位</span>
-            <span>メンバー</span>
-            <span>ランク / XP</span>
-          </div>
-        )}
-        {/* Tab Content: Top N */}
-        {activeTab === "top" && (
-          <div className={styles.rankingsList}>
-            {renderRankingsList(topRankings)}
-          </div>
-        )}
 
-        {/* Tab Content: All Rankings */}
-        {activeTab === "all" && (
-          <div className={styles.rankingsList}>
-            {renderRankingsList(allRankings)}
-          </div>
-        )}
+        <label className={styles.searchBox}>
+          <span className="material-icons" style={{ fontSize: 18, color: "var(--app-ink-muted)" }}>search</span>
+          <input
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="ユーザー名・ランク名で検索…"
+            aria-label="ランキングを検索"
+          />
+        </label>
+      </div>
 
-        {/* Tab Content: By Rank */}
-        {activeTab === "byrank" && (
-          <div className={styles.rankByRankContainer}>
-            {preset && preset.ranks.length > 0 ? (
-              preset.ranks.map((rankDef) => (
-                <div
-                  key={rankDef.name}
-                  className={`${styles.rankSection} ${collapsedSections[rankDef.name] ? styles.collapsed : ""}`}
-                >
-                  <div
-                    className={styles.rankSectionHeader}
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={!collapsedSections[rankDef.name]}
-                    onClick={() => toggleCollapse(rankDef.name)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        toggleCollapse(rankDef.name);
-                      }
-                    }}
+      {activeTab === "byrank" ? (
+        tiersWithMembers.length === 0 ? (
+          <div className={styles.stateBox}>
+            <span className="material-icons" style={{ fontSize: 40 }}>search_off</span>
+            <p>一致するメンバーがいません。</p>
+          </div>
+        ) : (
+          <div className={styles.tierList}>
+            {tiersWithMembers.map(tier => {
+              const collapsed = Boolean(collapsedSections[tier.name]);
+              return (
+                <section key={tier.name} className={styles.tierCard}>
+                  <button
+                    type="button"
+                    className={styles.tierHeader}
+                    onClick={() => setCollapsedSections(prev => ({ ...prev, [tier.name]: !prev[tier.name] }))}
+                    aria-expanded={!collapsed}
                   >
-                    <div
-                      className={styles.rankSectionBadge}
-                      style={
-                        {
-                          "--rank-color":
-                            rankDef.color || "var(--app-ink-soft)",
-                        } as React.CSSProperties
-                      }
-                    >
-                      {rankDef.name}
+                    <div className={styles.tierTitleWrap}>
+                      <span className={styles.rankDot} style={{ width: 11, height: 11, background: tier.meta?.color || "var(--app-accent)" }} />
+                      <span className={styles.tierTitle}>{tier.name}</span>
+                      {tier.meta ? (
+                        <span className={styles.tierRange}>
+                          {tier.meta.minXp.toLocaleString()} 〜 {tier.meta.maxXp >= 999999999 ? "∞" : tier.meta.maxXp.toLocaleString()} XP
+                        </span>
+                      ) : null}
+                      <span className={styles.eyebrow}>{tier.members.length} 人</span>
                     </div>
-                    <span className={styles.rankSectionCount}>
-                      {rankingsByRank.get(rankDef.name)?.length || 0} 人
-                    </span>
-                    <span className={styles.collapseIcon} aria-hidden="true">
-                      <span className="material-icons" aria-hidden="true">
-                        {collapsedSections[rankDef.name]
-                          ? "expand_more"
-                          : "expand_less"}
-                      </span>
-                    </span>
-                  </div>
-                  <div className={styles.rankSectionList}>
-                    {(rankingsByRank.get(rankDef.name)?.length || 0) === 0 ? (
-                      <div className={styles.empty} style={{ padding: "20px" }}>
-                        <p>このランクにはプレイヤーがいません</p>
-                      </div>
-                    ) : (
-                      renderRankingsList(rankingsByRank.get(rankDef.name) || [])
-                    )}
+                    <span className="material-icons">{collapsed ? "expand_more" : "expand_less"}</span>
+                  </button>
+                  {!collapsed ? (
+                    <div>
+                      {tier.members.map(entry => {
+                        const globalPos = rankIndexMap.get(entry.userId) ?? 0;
+                        const pct = Math.max(4, Math.min(100, Math.round(((entry.xp || 0) / maxXp) * 100)));
+                        return (
+                          <Link key={entry.userId} to={`/profile/${entry.userId}`} className={styles.rankRow}>
+                            <span className={`${styles.rankNum} ${globalPos <= 3 ? styles.rankNumTop : ""}`}>#{globalPos}</span>
+                            <img
+                              src={entry.avatar || DEFAULT_AVATAR}
+                              alt={entry.username}
+                              className={styles.rowAvatar}
+                              onError={e => { e.currentTarget.src = DEFAULT_AVATAR; }}
+                            />
+                            <div className={styles.rowUser}>
+                              <span className={styles.rowName}>{entry.username}</span>
+                              <div className={styles.progressTrack}>
+                                <div className={styles.progressFill} style={{ width: `${pct}%`, background: entry.rankColor || "var(--app-accent)" }} />
+                              </div>
+                            </div>
+                            <span className={styles.rankPill}>
+                              <span className={styles.rankDot} style={{ background: entry.rankColor || "var(--app-accent)" }} />
+                              {entry.rank}
+                            </span>
+                            <span className={styles.rowXp}>{(entry.xp || 0).toLocaleString()}<small>XP</small></span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })}
+          </div>
+        )
+      ) : filteredList.length === 0 ? (
+        <div className={styles.stateBox}>
+          <span className="material-icons" style={{ fontSize: 40 }}>search_off</span>
+          <p>該当するメンバーが見つかりませんでした。</p>
+        </div>
+      ) : (
+        <div className={styles.boardPanel}>
+          {filteredList.map((entry, idx) => {
+            const globalPos = rankIndexMap.get(entry.userId) ?? idx + 1;
+            const pct = Math.max(4, Math.min(100, Math.round(((entry.xp || 0) / maxXp) * 100)));
+            return (
+              <Link key={entry.userId} to={`/profile/${entry.userId}`} className={styles.rankRow}>
+                <span className={`${styles.rankNum} ${globalPos <= 3 ? styles.rankNumTop : ""}`}>#{globalPos}</span>
+                <img
+                  src={entry.avatar || DEFAULT_AVATAR}
+                  alt={entry.username}
+                  className={styles.rowAvatar}
+                  onError={e => { e.currentTarget.src = DEFAULT_AVATAR; }}
+                />
+                <div className={styles.rowUser}>
+                  <span className={styles.rowName}>{entry.username}</span>
+                  <div className={styles.progressTrack}>
+                    <div className={styles.progressFill} style={{ width: `${pct}%`, background: entry.rankColor || "var(--app-accent)" }} />
                   </div>
                 </div>
-              ))
-            ) : (
-              <div className={styles.empty}>
-                <p>ランク定義が見つかりません</p>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+                <span className={styles.rankPill}>
+                  <span className={styles.rankDot} style={{ background: entry.rankColor || "var(--app-accent)" }} />
+                  {entry.rank}
+                </span>
+                <span className={styles.rowXp}>{(entry.xp || 0).toLocaleString()}<small>XP</small></span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

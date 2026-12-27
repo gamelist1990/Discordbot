@@ -1,5 +1,5 @@
 import { refreshSessionGuildPermissionLevel } from '../../middleware/liveGuildAccess.js';
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { loadMemos } from '../../../commands/staff/subcommands/ai-tools/memo.js';
 import type { SettingsSession } from '../../types/index.js';
 import { verifyAuth, isGuildAccessible, getSessionGuildPermissionLevel } from '../../middleware/auth.js';
@@ -306,17 +306,19 @@ export function createStaffAIRoutes(sessions: Map<string, SettingsSession>, botC
             res.status(500).json({ error: 'メンバーメモの削除に失敗しました' });
         }
     });
-    router.get('/:guildId/episodes', async (req, res) => {
+    const handleUnifiedLibrary = async (req: Request, res: Response) => {
         const guildId = String(req.params.guildId);
         // 検索語は長すぎる入力でストア全件の照合が重くならないよう上限を付ける。
         const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : '';
         try {
-            const store = await loadGuildEpisodeStore(guildId);
-            res.json(buildEpisodeLibrary(store.episodes, { guildId, query }));
-        } catch {
-            res.status(500).json({ error: '出来事ライブラリの取得に失敗しました' });
+            const dailyMemories = await staffMemoryList(guildId).catch(() => []);
+            res.json(buildEpisodeLibrary([], { guildId, query, dailyMemories }));
+        } catch (err) {
+            res.status(500).json({ error: 'メモリー＆出来事ライブラリの取得に失敗しました' });
         }
-    });
+    };
+    router.get('/:guildId/episodes', handleUnifiedLibrary);
+    router.get('/:guildId/library', handleUnifiedLibrary);
     router.put('/:guildId/memories/:id', async (req, res) => {
         try {
             const content = req.body?.content;

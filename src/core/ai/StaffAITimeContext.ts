@@ -1,3 +1,8 @@
+/** Bot-local ISO datetime, independent of the host process timezone. */
+export function staffAILocalNow(now = Date.now()): string {
+    return new Date(now + 9 * 3_600_000).toISOString().replace('Z', '+09:00');
+}
+
 /** Variable clock context stays separate from the stable system prefix. */
 export function buildStaffAITimeContext(now = Date.now()): string {
     const date = new Date(now);

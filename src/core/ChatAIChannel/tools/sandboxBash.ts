@@ -13,7 +13,7 @@ const sandboxBashDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'sandbox_bash',
-        description: '隔離された作業フォルダ内だけで安全なbashコマンドを実行します。sudo、OS情報取得、外部領域アクセス、危険操作は禁止です。downloads/はユーザー提示ファイル参照、uploads/は作成ファイル配置用です。',
+        description: '隔離された作業フォルダ内で安全なBashコマンドを実行する（downloads/ は添付参照、uploads/ は作成物配置用）。OS情報取得・外部領域アクセス・権限昇格・危険操作は禁止。',
         parameters: {
             type: 'object',
             properties: {

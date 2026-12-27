@@ -1,0 +1,242 @@
+[
+  {
+    "id": "joy-pop",
+    "name": "うれしい！",
+    "usage": "小さな喜び・褒められた時。目を閉じて穏やかに笑う",
+    "format": "gif"
+  },
+  {
+    "id": "applause",
+    "name": "ぱちぱち",
+    "usage": "胸の前で手を合わせる。成功・おめでとう",
+    "format": "gif"
+  },
+  {
+    "id": "bashful-bow",
+    "name": "もじもじ",
+    "usage": "両手を胸元に寄せて目を伏せる。照れ・軽いしょんぼり",
+    "format": "gif"
+  },
+  {
+    "id": "calm-smile",
+    "name": "おだやかスマイル",
+    "usage": "お礼、いい話、落ち着いた肯定",
+    "format": "gif"
+  },
+  {
+    "id": "catch-cup",
+    "name": "キャッチの手",
+    "usage": "受け取った、ナイスキャッチ、グラスを取る軽いネタ",
+    "format": "gif"
+  },
+  {
+    "id": "cheer",
+    "name": "ノリノリ",
+    "usage": "軽い応援、引き続き頑張ろう、楽しい会話",
+    "format": "gif"
+  },
+  {
+    "id": "closed-eye-grin",
+    "name": "薄目でにやり",
+    "usage": "ちょっと得意げな冗談、軽くからかう時",
+    "format": "gif"
+  },
+  {
+    "id": "curious-look",
+    "name": "じーっ",
+    "usage": "興味津々、何かに注目する",
+    "format": "gif"
+  },
+  {
+    "id": "deadpan",
+    "name": "真顔",
+    "usage": "シュールな一言、無言でツッコむ。真面目な相談には使わない",
+    "format": "gif"
+  },
+  {
+    "id": "dizzy",
+    "name": "ぐるぐる目",
+    "usage": "情報が多すぎて混乱、難問にたじたじ",
+    "format": "gif"
+  },
+  {
+    "id": "facepalm",
+    "name": "顔を覆う",
+    "usage": "自分のうっかりミス、照れ、軽い呆れ",
+    "format": "gif"
+  },
+  {
+    "id": "fists-delight",
+    "name": "やったね",
+    "usage": "胸元で両手を握ってにっこり。小さな成功や応援",
+    "format": "gif"
+  },
+  {
+    "id": "flop",
+    "name": "ひっくり返る",
+    "usage": "軽い失敗、派手なツッコミ、漫画的なずっこけ",
+    "format": "gif"
+  },
+  {
+    "id": "gentle-smile",
+    "name": "照れ笑い",
+    "usage": "手を頬に添えてふっと笑う。褒められた時や柔らかいお礼",
+    "format": "gif"
+  },
+  {
+    "id": "hands-up",
+    "name": "やったー",
+    "usage": "成功、クリア、歓声、大きな喜び",
+    "format": "gif"
+  },
+  {
+    "id": "happy-laugh",
+    "name": "わはは",
+    "usage": "面白い冗談に笑う、楽しい雑談",
+    "format": "gif"
+  },
+  {
+    "id": "peek",
+    "name": "ひょこっ",
+    "usage": "登場、呼ばれたとき、軽い挨拶",
+    "format": "gif"
+  },
+  {
+    "id": "pink-shadow",
+    "name": "ピンクの残像",
+    "usage": "消える・変身する冗談、言葉を失うネタ",
+    "format": "gif"
+  },
+  {
+    "id": "raise-a-glass",
+    "name": "グラスでお祝い",
+    "usage": "乾杯やにぎやかな祝福。グラスを掲げてから勢いよく姿を変える",
+    "format": "gif"
+  },
+  {
+    "id": "raised-brows",
+    "name": "おや？",
+    "usage": "話の先が気になる、軽く聞き返す",
+    "format": "gif"
+  },
+  {
+    "id": "side-eye",
+    "name": "じと目",
+    "usage": "冗談だと分かる軽い疑い、仲の良い相手へのツッコミ",
+    "format": "gif"
+  },
+  {
+    "id": "speechless-shadow",
+    "name": "無言の黒線",
+    "usage": "理解が追いつかず固まる、強めのシュールな冗談",
+    "format": "gif"
+  },
+  {
+    "id": "surprised",
+    "name": "えっ！？",
+    "usage": "びっくりした瞬間、予想外の展開",
+    "format": "gif"
+  },
+  {
+    "id": "take-a-sip",
+    "name": "ひとくち",
+    "usage": "休憩、一息つく、飲み物の話",
+    "format": "gif"
+  },
+  {
+    "id": "thankful-nod",
+    "name": "ぺこり",
+    "usage": "小さく頭を下げる。ありがとう・お疲れさま",
+    "format": "gif"
+  },
+  {
+    "id": "thinking-finger",
+    "name": "うーん",
+    "usage": "指を顎に添えて考え込む。軽い疑問や思案",
+    "format": "gif"
+  },
+  {
+    "id": "thumbs-up",
+    "name": "いいね！",
+    "usage": "賛成・了解・軽い称賛。親指を立ててにっこり",
+    "format": "gif"
+  },
+  {
+    "id": "tilted-head",
+    "name": "首かしげ",
+    "usage": "小さな疑問、不思議そう、どういうこと？",
+    "format": "gif"
+  },
+  {
+    "id": "tiny-dot",
+    "name": "ちびドット",
+    "usage": "かわいいもの、ゆるい挨拶、小さくリアクション",
+    "format": "gif"
+  },
+  {
+    "id": "toss-cup",
+    "name": "グラスを上にポン",
+    "usage": "軽いノリで投げる、ナイスキャッチへの前振り",
+    "format": "gif"
+  },
+  {
+    "id": "unimpressed",
+    "name": "すん",
+    "usage": "目を細めてから真顔に戻る。親しい相手への軽いツッコミ",
+    "format": "gif"
+  },
+  {
+    "id": "wave-hello",
+    "name": "手を振る",
+    "usage": "登場・挨拶・またね。小さく手を振る",
+    "format": "gif"
+  },
+  {
+    "id": "wide-eyed",
+    "name": "目がまんまる",
+    "usage": "思いがけない知らせ、驚き",
+    "format": "gif"
+  },
+  {
+    "id": "wild-pose",
+    "name": "全力リアクション",
+    "usage": "お祭り騒ぎ、テンションが跳ねた会話",
+    "format": "gif"
+  },
+  {
+    "id": "wave-goodbye",
+    "name": "またね",
+    "usage": "肩越しに振り返って手を振る。見送りや別れの挨拶",
+    "format": "gif"
+  },
+  {
+    "id": "sleepy-yawn",
+    "name": "ふぁ〜",
+    "usage": "眠くてあくび。深夜の雑談や寝る前",
+    "format": "gif"
+  },
+  {
+    "id": "relieved-sigh",
+    "name": "ほっ",
+    "usage": "胸に手を当てて安堵。無事に終わった・心配が解けた時",
+    "format": "gif"
+  },
+  {
+    "id": "deep-apology-bow",
+    "name": "ごめんね",
+    "usage": "深くおじぎ。軽い言い間違い・うっかりを認める時。深刻な謝罪には使わない",
+    "format": "gif"
+  },
+  {
+    "id": "wipe-tears",
+    "name": "うるうる",
+    "usage": "目元を拭う。雑談での感動や軽いしょんぼり",
+    "format": "gif"
+  },
+  {
+    "id": "keep-it-secret",
+    "name": "しーっ",
+    "usage": "指を唇に当てる。内緒話やネタバレを避ける冗談",
+    "format": "gif"
+  }
+]

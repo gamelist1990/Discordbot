@@ -133,6 +133,7 @@ html {
 
 body {
   min-height: 100vh;
+  min-height: 100dvh;
   font-family: var(--font-body);
   background: var(--app-bg);
   color: var(--app-ink);
@@ -143,6 +144,7 @@ body {
 
 #root {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 a {
@@ -213,16 +215,16 @@ code {
 }
 
 .appFrame {
-  height: 100vh;
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .appMain {
-  flex: 1;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  flex: 1 0 auto;
+  min-width: 0;
+  overflow-x: clip;
 }
 
 /* Utility classes */

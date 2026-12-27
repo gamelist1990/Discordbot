@@ -1,5 +1,6 @@
 import { OpenAITool, ToolHandler } from '../../../../types/openai';
 import { ChatInputCommandInteraction, Message, GuildTextBasedChannel } from 'discord.js';
+import { isStaffReadAudience, staffReadableChannel, staffToolSignal } from './channelSearch.js';
 
 /**
  * 指定したチャンネル（省略時は現在のチャンネル）で、指定ユーザーが指定フレーズを発言した回数を数えるツール
@@ -40,7 +41,10 @@ export const countPhraseToolHandler: ToolHandler = async (args: { phrase: string
             return { error: 'チャンネルが指定されていません（コマンド発行チャンネルまたは channel_id を指定してください）' };
         }
 
-        const channel = guild.channels.cache.get(channelId) as GuildTextBasedChannel | undefined;
+        const scoped = isStaffReadAudience(interaction);
+        const access = scoped ? await staffReadableChannel(interaction, channelId) : undefined;
+        if (scoped && !access?.channel) return { error: 'この返信先では指定チャンネルの履歴を参照できません。' };
+        const channel = access?.channel ?? guild.channels.cache.get(channelId) as GuildTextBasedChannel | undefined;
         if (!channel) {
             return { error: `チャンネル ${channelId} を見つけられませんでした` };
         }
@@ -59,7 +63,7 @@ export const countPhraseToolHandler: ToolHandler = async (args: { phrase: string
         const limitPerFetch = 100; // Discord API の最大
         let fetched = 0;
         const DEFAULT_INTERNAL_MAX = 500;
-        const internalMax = Math.min(Math.max(0, maxMessagesArg || DEFAULT_INTERNAL_MAX) || DEFAULT_INTERNAL_MAX, 100000); // 内部上限
+        const internalMax = Math.min(Math.max(0, maxMessagesArg || DEFAULT_INTERNAL_MAX) || DEFAULT_INTERNAL_MAX, scoped ? 5000 : 100000);
         let before: string | undefined = undefined;
         const matches: { id: string; content: string; createdAt: string; author: { id: string; username: string; discriminator?: string; displayName?: string } }[] = [];
         const userCounts: Record<string, number> = {};
@@ -67,6 +71,7 @@ export const countPhraseToolHandler: ToolHandler = async (args: { phrase: string
         const lowerPhrase = phrase.toLowerCase();
 
         while (true) {
+            staffToolSignal(interaction)?.throwIfAborted();
             if (internalMax && fetched >= internalMax) break;
             const toFetch = Math.min(limitPerFetch, internalMax ? (internalMax - fetched) : limitPerFetch);
 

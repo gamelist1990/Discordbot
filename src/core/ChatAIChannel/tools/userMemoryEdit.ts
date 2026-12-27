@@ -12,7 +12,7 @@ export const userMemoryEditDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'user_memory_edit',
-        description: '常駐AIのuser-memory.jsonを安全に参照・更新します。ユーザー一覧の取得、1ユーザーの取得、既存ユーザーの部分更新、ユーザー削除ができます。会話で明確に確認できた非センシティブな情報だけを保存してください。',
+        description: '常駐AIのユーザーメモ（user-memory.json）を参照・部分更新・削除する。会話で明確に確認できた非センシティブな事実だけを保存し、推測や機微情報は記録しないこと。',
         parameters: {
             type: 'object',
             properties: {

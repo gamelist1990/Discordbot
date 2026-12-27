@@ -12,7 +12,7 @@ const imageEditorDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'image_editor',
-        description: '現在のユーザー添付画像や空のキャンバスを編集します。切り抜き、サイズ変更、回転・傾き、反転、文字、図形、素材合成、CSS風スタイル、AI背景透過、ぼかし、シャープ、グレースケール、色調整を組み合わせ、完成画像をsandbox/workへ保存してupload_image候補にします。画像を見て編集を依頼された場合に使用してください。',
+        description: '添付画像または空キャンバスへ切り抜き・リサイズ・回転・文字/図形・合成・背景透過・色調補正を適用して保存する。完成画像をDiscordへ渡すには続けて upload_image を呼ぶこと。',
         parameters: {
             type: 'object',
             properties: {

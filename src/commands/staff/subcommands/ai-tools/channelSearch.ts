@@ -1,6 +1,9 @@
-import { PermissionsBitField, type ChatInputCommandInteraction, type Message } from 'discord.js';
+import { ChannelType, PermissionsBitField, type ChatInputCommandInteraction, type Message } from 'discord.js';
+import {boundedStaffPeriod,readStaffDiscordPeriod} from '../../../../core/ai/StaffDiscordMessagePeriod.js';
+import { normalizePostChannel, staffPostChannelMatch } from '../StaffAIPostTarget.js';
 import type { OpenAITool, ToolHandler } from '../../../../types/openai.js';
 import { buildSearchQuery, scoreSearchMatch } from '../../../../core/ai/SearchText.js';
+import { canRunStaffGoal } from '../../../../core/ai/StaffAIGoalTask.js';
 
 const SNOWFLAKE = /^\d{17,20}$/;
 const MAX_SCANNED = 5000;
@@ -29,28 +32,245 @@ function compareSnowflakes(a: string, b: string): number {
     return BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0;
 }
 
-export async function staffReadableChannel(context: unknown, requestedChannel: unknown) {
-    const interaction = context as ChatInputCommandInteraction | null;
-    if (!interaction?.guildId || !interaction.user?.id || !interaction.guild || !interaction.client) {
-        return { error: 'DISCORD_ERROR: Discordサーバー内の/staff aiから実行してください。' };
-    }
-    const channelId = requestedChannel == null ? interaction.channelId : id(requestedChannel);
-    if (!channelId) return { error: 'DISCORD_ERROR: チャンネルIDが不正です。' };
-    const channel = await interaction.guild.channels.fetch(channelId).catch(() => null);
-    if (!channel || channel.guildId !== interaction.guildId || !channel.isTextBased()
-        || !('messages' in channel) || !channel.messages?.fetch
-        || !('permissionsFor' in channel) || !channel.permissionsFor) {
-        return { error: 'DISCORD_ERROR: 指定されたチャンネルの履歴を参照できません。' };
-    }
-    const requester = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-    const bot = interaction.client.user;
-    const required = [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory];
-    const canRead = (subject: any) => subject && channel.permissionsFor(subject)?.has(required);
-    if (!canRead(requester) || !canRead(bot)) {
-        return { error: 'DISCORD_DENIED: 依頼者またはBotに閲覧・履歴権限がありません。' };
-    }
-    return { channel, guildId: interaction.guildId };
+function staffDiscordContext(context: unknown) {
+    const i = context as ChatInputCommandInteraction | null;
+    return i?.guildId && i.user?.id && i.guild && i.client ? i : null;
 }
+
+// Only foreground Staff turns opt into this output-audience boundary.
+const staffReplySurfaces = new WeakMap<object, {signal?: AbortSignal; audience: 'source' | 'invoker'}>();
+export function bindStaffReadAudience(interaction: ChatInputCommandInteraction, signal?: AbortSignal,
+    audience: 'source' | 'invoker' = 'source'): void {
+    staffReplySurfaces.set(interaction, {signal, audience});
+}
+export function isStaffReadAudience(context: unknown): boolean {
+    return !!context && typeof context === 'object' && staffReplySurfaces.has(context);
+}
+export function staffToolSignal(context: object): AbortSignal | undefined {
+    return staffReplySurfaces.get(context)?.signal;
+}
+
+export function staffInvokerReadAudience(i: ChatInputCommandInteraction): boolean {
+    return staffReplySurfaces.get(i)?.audience === 'invoker';
+}
+
+async function canUseReadAudience(i: ChatInputCommandInteraction): Promise<boolean> {
+    return !staffInvokerReadAudience(i) || (i.deferred && i.ephemeral === true && !!i.guild
+        && await canRunStaffGoal(i.guild, i.user.id).catch(() => false));
+}
+
+function executorCanRead(i: ChatInputCommandInteraction, channel: any): boolean {
+    // The executor's own roles decide: a channel they can open in Discord is
+    // a channel Staff AI may list, read and post to on their behalf.
+    try {
+        const member: any = (i as any).member ?? i.guild?.members?.cache?.get?.(i.user.id);
+        if (!member || !channel?.permissionsFor) return false;
+        return !!channel.permissionsFor(member)?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory]);
+    } catch { return false; }
+}
+
+function safeForSourceAudience(i: ChatInputCommandInteraction, channel: any, source?: any): boolean {
+    if (!isStaffReadAudience(i) || staffInvokerReadAudience(i) || channel?.id === i.channelId) return true;
+    if (staffGuildReadableChannel(i, channel)) return true;
+    if (executorCanRead(i, channel)) return true;
+    // A restricted target is safe only when its read permissions are at least
+    // as permissive as the source for every possible role/member combination.
+    if (!source || source.guildId !== i.guildId || source.isThread?.() || channel.isThread?.()
+        || (channel.nsfw && !source.nsfw)) return false;
+    const from = source.permissionOverwrites?.cache;
+    const to = channel.permissionOverwrites?.cache;
+    if (!from || !to) return false;
+    const mask = PermissionsBitField.Flags.ViewChannel | PermissionsBitField.Flags.ReadMessageHistory;
+    for (const key of new Set([...from.keys(), ...to.keys()])) {
+        const a = from.get(key), b = to.get(key);
+        if (a && b && a.type !== b.type) return false;
+        const sourceAllow = (a?.allow.bitfield ?? 0n) & mask;
+        const sourceDeny = (a?.deny.bitfield ?? 0n) & mask;
+        const targetAllow = (b?.allow.bitfield ?? 0n) & mask;
+        const targetDeny = (b?.deny.bitfield ?? 0n) & mask;
+        if ((sourceAllow & ~targetAllow) !== 0n || (targetDeny & ~sourceDeny) !== 0n) return false;
+    }
+    return true;
+}
+
+export function staffGuildReadableChannel(i: ChatInputCommandInteraction, channel: any): boolean {
+    // Across channels, fail closed unless the target can be read by the entire
+    // guild with no view/history denies, or the executor themselves can read
+    // it through their own roles.
+    const required = [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory];
+    const everyone = i.guild?.roles?.everyone;
+    const overwrites = channel?.permissionOverwrites?.cache;
+    if (!!everyone && !!overwrites && !channel.nsfw && !channel.isThread?.()
+        && !!channel.permissionsFor(everyone)?.has(required)
+        && [...overwrites.values()].every(entry => required.every(flag => !entry.deny.has(flag)))) return true;
+    return executorCanRead(i, channel);
+}
+
+async function readableBy(channel: any, guildId: string, requester: any, bot: any, requireThreadMembers = false): Promise<boolean> {
+    if (!channel || channel.guildId !== guildId || !channel.isTextBased?.() || !channel.messages?.fetch
+        || !channel.permissionsFor) return false;
+    for (const member of [requester, bot]) {
+        const permissions = member && channel.permissionsFor(member);
+        if (!permissions?.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.ReadMessageHistory]))
+            return false;
+        if (requireThreadMembers && (channel.isThread?.() || channel.type === ChannelType.PrivateThread)) {
+            const membership = await channel.members?.fetch({member:member.id, force:true, cache:false}).catch(() => null);
+            if (membership?.id !== member.id) return false;
+        } else if (channel.type === ChannelType.PrivateThread && !permissions.has(PermissionsBitField.Flags.ManageThreads)
+            && !await channel.members.fetch(member.id).catch(() => null)) return false;
+    }
+    return true;
+}
+
+async function freshMembers(i: ChatInputCommandInteraction) {
+    return Promise.all([
+        i.guild!.members.fetch({user:i.user.id,force:true}).catch(() => null),
+        i.guild!.members.fetchMe({force:true}).catch(() => null),
+    ]);
+}
+
+export async function staffReadableChannel(context: unknown, requestedChannel: unknown, requestedName?: unknown) {
+    const i = staffDiscordContext(context);
+    if (!i) return { error: 'DISCORD_ERROR: Discordサーバー内のスタッフAIから実行してください。' };
+    const signal = staffToolSignal(i);
+    signal?.throwIfAborted();
+    if (!await canUseReadAudience(i)) return {error:'DISCORD_DENIED: 本人限定の応答またはスタッフ権限を確認できません。'};
+    signal?.throwIfAborted();
+    let channelId = requestedChannel == null ? null : id(requestedChannel);
+    if (requestedChannel != null && !channelId) return { error: 'DISCORD_ERROR: チャンネルIDが不正です。名前は channel_name で指定できます。' };
+    if (!channelId && requestedName != null) {
+        const found = await findDiscordChannels(context, requestedName);
+        if (found.status !== 'found') return { error: JSON.stringify(found) };
+        channelId = found.channels[0].channel_id;
+    }
+    channelId ??= i.channelId;
+    const [channel, [requester,bot], source] = await Promise.all([
+        i.client.channels.fetch(channelId,{force:true}).catch(() => null), freshMembers(i),
+        channelId === i.channelId || !isStaffReadAudience(i) || staffInvokerReadAudience(i)
+            ? null : i.client.channels.fetch(i.channelId,{force:true}).catch(() => null),
+    ]);
+    if (!channel || !('guild' in channel) || !channel.isTextBased() || !('messages' in channel)
+        || !await readableBy(channel,i.guildId!,requester,bot,staffInvokerReadAudience(i)) || !safeForSourceAudience(i, channel, source))
+        return { error: 'DISCORD_DENIED: 指定先を参照できないか、依頼者またはBotに履歴閲覧権限がありません。' };
+    signal?.throwIfAborted();
+    return { channel, guildId: i.guildId };
+}
+
+type ChannelMatch = {channel_id:string;name:string;category:string|null;url:string};
+export async function findDiscordChannels(context: unknown, query: unknown,
+     canAccess?: (channel: any) => Promise<boolean>, signal?: AbortSignal,
+     observation?: {fallbackName?: string}): Promise<{
+     status:'found'|'ambiguous'|'not_found'|'unavailable'|'denied'; channels:ChannelMatch[]; note?:string;
+}> {
+    const i = staffDiscordContext(context);
+    const requested = typeof query === 'string' ? query.trim() : '';
+    const key = requested.length <= 100 ? normalizePostChannel(requested) : '';
+    if (!i || !key) return {status:'unavailable',channels:[],note:'サーバー内でチャンネル名を指定してください。'};
+    signal ??= staffToolSignal(i);
+    signal?.throwIfAborted();
+    if (!await canUseReadAudience(i)) return {status:'denied',channels:[]};
+    signal?.throwIfAborted();
+    const [all,[requester,bot],source] = await Promise.all([
+        i.guild!.channels.fetch().catch(() => null), freshMembers(i),
+        i.client.channels.fetch(i.channelId,{force:true}).catch(() => null),
+    ]);
+    if (!all || !requester || !bot) return {status:'unavailable',channels:[],note:'チャンネル一覧または閲覧権限を確認できませんでした。'};
+    const threads = canAccess || staffInvokerReadAudience(i)
+        ? await i.guild!.channels.fetchActiveThreads?.().catch(() => null) : null;
+    const candidates = new Map([...all.values(), ...(threads?.threads.values() ?? []), source].flatMap(c => c && 'guild' in c ? [[c.id, c] as const] : []));
+    const rank = (name: string, partial: boolean) => [...candidates.values()].flatMap(c => {
+        if (!c || c.guildId !== i.guildId || !c.isTextBased() || !('messages' in c)) return [];
+        const normalized = normalizePostChannel(name);
+        const exact = staffPostChannelMatch(name,c.name);
+        const score = exact ? exact + 1 : partial && normalized.length >= 2 && normalizePostChannel(c.name).includes(normalized) ? 1 : 0;
+        return score ? [{c,score}] : [];
+    });
+    let rows = rank(requested, true);
+    // Preserve literal channel names first; retry only when the name itself
+    // did not match, removing conversational filler around the generic noun.
+    if (!rows.length && !canAccess) {
+        const shortened = requested.normalize('NFKC')
+            .replace(/(?:の\s*[さねよ]|(?:って|とか)(?:\s*[さねよ])?)?\s*チャンネル(?:\s*[のさねよ])?$/u, '')
+            .trim();
+        if (shortened !== requested && normalizePostChannel(shortened).length >= 2)
+            rows = rank(shortened, true);
+    }
+    // Absence is different from an inaccessible match. Reuse the same guild
+    // snapshot and member checks, and never use partial matches on the fallback.
+    const readOnly = canAccess ? undefined : observation;
+    if (!rows.length && readOnly?.fallbackName) rows = rank(readOnly.fallbackName, false);
+    rows.sort((a, b) => b.score - a.score);
+    let max = canAccess ? 0 : rows[0]?.score ?? 0;
+    const channels:ChannelMatch[] = [];
+    for (const {c,score} of rows) {
+        signal?.throwIfAborted();
+        if (max && score < max) break;
+        if (!await (canAccess ? canAccess(c) : readableBy(c,i.guildId!,requester,bot,staffInvokerReadAudience(i)))
+            || !safeForSourceAudience(i, c, source)) continue;
+        max = score;
+        const parent = c.parent;
+        const category = parent?.permissionsFor(requester)?.has(PermissionsBitField.Flags.ViewChannel)
+            && parent.permissionsFor(bot)?.has(PermissionsBitField.Flags.ViewChannel) ? parent.name : null;
+        channels.push({channel_id:c.id,name:c.name,category,url:`https://discord.com/channels/${i.guildId}/${c.id}`});
+        if (channels.length >= 8) break;
+    }
+    if (!channels.length) return {status:readOnly && rows.length ? 'denied' : 'not_found',channels,note:'閲覧可能な一致候補がありません。正式名の一部や略称で再検索するか、list_discord_channels の一覧から識別してください。'};
+    if (channels.length > 1) return {status:'ambiguous',channels,note:'同名・類似候補を勝手に選ばず、利用者に確認するか list_discord_channels の一覧で文脈から識別してください。'};
+    return {status:'found',channels};
+}
+
+export const findDiscordChannelsDefinition:OpenAITool = {type:'function',function:{
+    name:'find_discord_channels',
+    description:'Discordチャンネルを名前・略称・部分一致で同じサーバー内から探す。チャンネルIDをユーザーに聞く前にこのツールを使う。取得したchannel_idを履歴ツールに渡す。名前の聞き取りが曖昧なときや候補が特定できないときは list_discord_channels の一覧から識別する。投稿は行わない。',
+    parameters:{type:'object',properties:{query:{type:'string',description:'対象チャンネル名だけ。例: vc雑談'}},required:['query'],additionalProperties:false},
+}};
+export const findDiscordChannelsHandler:ToolHandler = async (args,context) => findDiscordChannels(context,args?.query);
+
+const MAX_LISTED_CHANNELS = 120;
+export async function listDiscordChannels(context: unknown): Promise<{
+    status:'ok'|'unavailable'|'denied'; channels:ChannelMatch[]; current_channel_id?:string; truncated?:boolean; note?:string;
+}> {
+    const i = staffDiscordContext(context);
+    if (!i) return {status:'unavailable',channels:[],note:'サーバー内で実行してください。'};
+    const signal = staffToolSignal(i);
+    signal?.throwIfAborted();
+    if (!await canUseReadAudience(i)) return {status:'denied',channels:[]};
+    signal?.throwIfAborted();
+    const [all,[requester,bot],source] = await Promise.all([
+        i.guild!.channels.fetch().catch(() => null), freshMembers(i),
+        i.client.channels.fetch(i.channelId,{force:true}).catch(() => null),
+    ]);
+    if (!all || !requester || !bot) return {status:'unavailable',channels:[],note:'チャンネル一覧または閲覧権限を確認できませんでした。'};
+    const threads = staffInvokerReadAudience(i)
+        ? await i.guild!.channels.fetchActiveThreads?.().catch(() => null) : null;
+    const candidates = [...new Map([...all.values(), ...(threads?.threads.values() ?? []), source]
+        .flatMap(c => c && 'guild' in c ? [[c.id, c] as const] : [])).values()]
+        .filter(c => c.guildId === i.guildId && c.isTextBased() && 'messages' in c);
+    const positionOf = (c: any) => typeof c.position === 'number' ? c.position : 0;
+    candidates.sort((a, b) => ((a.parent?.name ?? '') < (b.parent?.name ?? '') ? -1
+        : (a.parent?.name ?? '') > (b.parent?.name ?? '') ? 1
+        : positionOf(a) - positionOf(b) || compareSnowflakes(a.id, b.id)));
+    const checked = await Promise.all(candidates.map(async c => {
+        signal?.throwIfAborted();
+        if (!await readableBy(c, i.guildId!, requester, bot, staffInvokerReadAudience(i))
+            || !safeForSourceAudience(i, c, source)) return null;
+        const parent = c.parent;
+        const category = parent?.permissionsFor(requester)?.has(PermissionsBitField.Flags.ViewChannel)
+            && parent.permissionsFor(bot)?.has(PermissionsBitField.Flags.ViewChannel) ? parent.name : null;
+        return {channel_id:c.id, name:c.name, category,
+            url:`https://discord.com/channels/${i.guildId}/${c.id}`} as ChannelMatch;
+    }));
+    const channels = checked.filter((row): row is ChannelMatch => row !== null);
+    return {status:'ok', channels:channels.slice(0, MAX_LISTED_CHANNELS),
+        current_channel_id:i.channelId, truncated:channels.length > MAX_LISTED_CHANNELS,
+        note:'対象チャンネルをこの一覧の名前・カテゴリから識別し、channel_idを履歴・検索ツールへ渡してください。'};
+}
+export const listDiscordChannelsDefinition:OpenAITool = {type:'function',function:{
+    name:'list_discord_channels',
+    description:'同じサーバーで依頼者とBotが閲覧できるチャンネルの一覧（名前・カテゴリ・channel_id）を返す。チャンネル名の聞き取りが曖昧なとき、略称や別名で find_discord_channels が特定できないときは、この一覧から対象を識別して channel_id を選ぶ。投稿は行わない。',
+    parameters:{type:'object',properties:{},additionalProperties:false},
+}};
+export const listDiscordChannelsHandler:ToolHandler = async (_args,context) => listDiscordChannels(context);
 
 export const searchChannelMessagesDefinition: OpenAITool = {
     type: 'function',
@@ -62,6 +282,7 @@ export const searchChannelMessagesDefinition: OpenAITool = {
             properties: {
                 query: { type: 'string', description: '検索語句（単語に分割して部分一致でも探す。大文字小文字・全角半角は区別しない）。' },
                 channel_id: { type: 'string', description: '省略時は現在のチャンネル。別チャンネルは同一サーバーで閲覧権限必須。' },
+                channel_name: { type: 'string', description: '別チャンネルを名前だけで指定する場合に使用。' },
                 limit: { type: 'integer', minimum: 1, maximum: 15, description: '返すヒット数（初期値8）。' },
                 scan_limit: { type: 'integer', minimum: 1, maximum: 5000, description: '過去に調べるメッセージ数（初期値2000、最大5000）。' },
                 before: { type: 'string', description: 'さらに古く検索するときのnext_before。' },
@@ -72,6 +293,46 @@ export const searchChannelMessagesDefinition: OpenAITool = {
             required: ['query'],
         },
     },
+};
+
+export const readDiscordChannelPeriodDefinition: OpenAITool = {
+    type:'function',function:{name:'read_discord_channel_period',
+        description:'指定したDiscordチャンネルだけの期間内メッセージを取得。話題や文章を単語検索だけでは特定できない時に使う。時差付きISOでsince,untilを指定、または過去hours時間。既定48時間、上限7日・走査150件。',
+        parameters:{type:'object',properties:{
+            channel_id:{type:'string',description:'同じサーバーのチャンネルID。省略は現在地。'},
+            channel_name:{type:'string',description:'IDが分からない対象のチャンネル名。'},
+            since:{type:'string'},until:{type:'string'},hours:{type:'integer',minimum:1,maximum:168},
+            limit:{type:'integer',minimum:1,maximum:25},
+        },additionalProperties:false}},
+};
+export const readDiscordChannelPeriodHandler:ToolHandler=async (args,context)=>{
+    const period=boundedStaffPeriod(args);
+    if(!period)return {ok:false,error:'時差付き日時で、過去7日分以内の期間を指定してください。'};
+    const access=await staffReadableChannel(context,args.channel_id,args.channel_name);
+    if('error' in access)return {ok:false,error:access.error};
+    const i=context as ChatInputCommandInteraction;
+    const visible=await i.client.channels.fetch(access.channel.id,{force:true}).catch(()=>null);
+    if(!i.guild||!visible||!('guild' in visible)||visible.guildId!==i.guildId||!visible.isTextBased()||!('messages' in visible)
+        || !safeForSourceAudience(i, visible, visible.id === i.channelId ? visible : await i.client.channels.fetch(i.channelId,{force:true}).catch(()=>null)))
+        return {ok:false,error:'このサーバーで履歴を取得できるチャンネルではありません。'};
+    const requester=await i.guild.members.fetch({user:i.user.id,force:true}).catch(()=>null);
+    const bot=await i.guild.members.fetchMe({force:true}).catch(()=>null);
+    for(const person of [requester,bot]){
+        if(!person||!visible.permissionsFor(person)?.has(['ViewChannel','ReadMessageHistory']))
+            return {ok:false,error:'依頼者またはBotに履歴閲覧権限がありません。'};
+        if(visible.type===ChannelType.PrivateThread&&!visible.permissionsFor(person)?.has('ManageThreads')
+            &&!await visible.members.fetch(person.id).catch(()=>null))
+            return {ok:false,error:'非公開スレッドへの権限がありません。'};
+    }
+    try{
+        const r=await readStaffDiscordPeriod(visible,period);
+        return {ok:true,channel_id:visible.id,since:new Date(period.start).toISOString(),
+            until:new Date(period.end).toISOString(),scanned:r.scanned,complete:r.complete,
+            messages:r.messages.slice(0,positive(args.limit,12,25)).reverse().map(m=>({
+                date:m.createdAt.toISOString(),text:m.content.slice(0,360),
+                link:`https://discord.com/channels/${i.guildId}/${visible.id}/${m.id}`,
+            }))};
+    }catch{return {ok:false,error:'Discordから期間内の履歴を取得できませんでした。'};}
 };
 
 export const fetchDiscordMessageDefinition: OpenAITool = {
@@ -152,9 +413,10 @@ export const searchChannelMessagesHandler: ToolHandler = async (args, context) =
     if (!query || query.length > 180) return 'SEARCH_ERROR: queryは1〜180文字で指定してください。';
     const startBefore = args?.before == null ? null : id(args.before);
     if (args?.before != null && !startBefore) return 'SEARCH_ERROR: beforeにはメッセージIDを指定してください。';
-    const access = await staffReadableChannel(context, args?.channel_id);
+    const access = await staffReadableChannel(context, args?.channel_id, args?.channel_name);
     if ('error' in access) return access.error;
     const channel = access.channel;
+    const signal = context && typeof context === 'object' ? staffToolSignal(context) : undefined;
     const scanLimit = positive(args?.scan_limit, DEFAULT_SCANNED, MAX_SCANNED);
     const resultLimit = positive(args?.limit, 8, 15);
     const includeContext = args?.include_context !== false;
@@ -173,6 +435,7 @@ export const searchChannelMessagesHandler: ToolHandler = async (args, context) =
     let exhausted = false;
 
     while (scanned < scanLimit && phraseMatches.length < resultLimit) {
+        signal?.throwIfAborted();
         const size = Math.min(100, scanLimit - scanned);
         let page: Awaited<ReturnType<typeof channel.messages.fetch>>;
         try { page = await channel.messages.fetch({ limit: size, ...(before ? { before } : {}) }); }
@@ -208,6 +471,7 @@ export const searchChannelMessagesHandler: ToolHandler = async (args, context) =
 
     const results: Array<ReturnType<typeof data> & { match_level: number; matched_terms: string[]; context?: NearbyContext }> = [];
     for (const hit of matches) {
+        signal?.throwIfAborted();
         const result: ReturnType<typeof data> & { match_level: number; matched_terms: string[]; context?: NearbyContext } =
             { ...data(hit.message, access.guildId!, channel.id, 850), match_level: hit.level, matched_terms: hit.matchedTerms };
         if (includeContext) {

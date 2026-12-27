@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom';
 import ui from '../ManagementDashboard.module.css';
 import styles from './EpisodeLibrary.module.css';
 import { CollapsibleSection } from './StaffAI';
+import MarkdownView from '../../components/Common/MarkdownView';
 
 /**
- * 出来事ライブラリ: dot常駐とバックフィルが記録したサーバーの出来事を、
- * 年月 → 週（月曜始まり）→ 出来事 の階層で辞書のように引ける読み物ページ。
- * 階層の組み立てはサーバー側（EpisodeLibrary.ts）が行い、ここは表示に徹する。
- * 閲覧専用で、削除・編集はしない。
+ * 日記・出来事ライブラリ（統合版）:
+ * AIが書いた日次メモリー（日記）と、dot常駐・バックフィルが記録した出来事エピソードを、
+ * 年月 → 週（月曜始まり）の1つのタイムラインに統合して閲覧・検索・編集できるページ。
  */
 
 type Guild = { id: string; name: string };
@@ -16,12 +16,22 @@ type EpisodeItem = {
   id: string; at: number; date: string; dateLabel: string; timeLabel: string;
   actor: string; summary: string; channelName: string; jumpUrl?: string;
 };
+type DiaryItem = {
+  id: string; date: string; dateLabel: string; title: string; content: string;
+  channelName: string; updatedAt: string; evidenceCount: number; editedByStaff?: boolean;
+};
 type EpisodeWeek = {
   key: string; label: string; startDate: string; endDate: string;
-  count: number; episodes: EpisodeItem[];
+  count: number; episodes: EpisodeItem[]; diaries?: DiaryItem[];
 };
 type EpisodeMonth = { key: string; label: string; count: number; weeks: EpisodeWeek[] };
-type LibraryData = { total: number; matched: number; query: string; months: EpisodeMonth[] };
+type LibraryData = {
+  total: number; matched: number;
+  totalEpisodes?: number; matchedEpisodes?: number;
+  totalDiaries?: number; matchedDiaries?: number;
+  query: string; months: EpisodeMonth[];
+};
+type ViewFilter = 'all' | 'diaries' | 'episodes';
 
 const icon = (value: string, className = '') =>
   <span className={`material-icons ${className || ui.icon}`} aria-hidden="true">{value}</span>;
@@ -45,6 +55,10 @@ const EpisodeLibraryPage: React.FC = () => {
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [search, setSearch] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
+  const [filter] = useState<ViewFilter>('diaries');
+  const [editingDiaryId, setEditingDiaryId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [saving, setSaving] = useState(false);
   const [loadingGuilds, setLoadingGuilds] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -79,7 +93,7 @@ const EpisodeLibraryPage: React.FC = () => {
       setLibrary(data);
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : '出来事の取得に失敗しました');
+      setError(e instanceof Error ? e.message : 'ライブラリの取得に失敗しました');
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -89,16 +103,58 @@ const EpisodeLibraryPage: React.FC = () => {
     if (guildId) void refresh(guildId, appliedQuery);
   }, [guildId, appliedQuery, refresh]);
 
+  const saveDiary = async (diaryId: string) => {
+    if (!guildId || !editDraft.trim()) return;
+    setSaving(true);
+    try {
+      await readJson(`/api/staff/ai/${guildId}/memories/${encodeURIComponent(diaryId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: editDraft.trim() }),
+      });
+      setEditingDiaryId(null);
+      await refresh(guildId, appliedQuery);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '日記の保存に失敗しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteDiary = async (diaryId: string) => {
+    if (!guildId || !window.confirm('この日記を削除しますか？')) return;
+    setSaving(true);
+    try {
+      await readJson(`/api/staff/ai/${guildId}/memories/${encodeURIComponent(diaryId)}`, { method: 'DELETE' });
+      if (editingDiaryId === diaryId) setEditingDiaryId(null);
+      await refresh(guildId, appliedQuery);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '日記の削除に失敗しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const searching = appliedQuery !== '';
   const selected = guilds.find(g => g.id === guildId);
+  const totalDiaries = library?.totalDiaries ?? 0;
+  const totalEpisodes = library?.totalEpisodes ?? library?.total ?? 0;
+
+  const visibleMonths = (library?.months ?? []).map(month => {
+    const weeks = month.weeks.map(week => {
+      const diaries = filter === 'episodes' ? [] : (week.diaries ?? []);
+      const episodes = filter === 'diaries' ? [] : week.episodes;
+      return { ...week, diaries, episodes, count: diaries.length + episodes.length };
+    }).filter(week => week.count > 0);
+    return { ...month, weeks, count: weeks.reduce((sum, w) => sum + w.count, 0) };
+  }).filter(month => month.count > 0);
 
   return <div className={`${ui.page} ${styles.pageRoot}`}>
     <header className={ui.hero}>
       <div>
         <Link to="/staff/ai" className={ui.muted}>{icon('arrow_back')} Staff AIに戻る</Link>
-        <div style={{ marginTop: 14 }}><span className={ui.eyebrow}>{icon('menu_book')} Episode Library</span></div>
-        <h1>出来事ライブラリ</h1>
-        <p>AIが記録したサーバーの出来事を、月ごと・週ごとに辞書のように引けます。週は月曜始まりで、月をまたぐ週は月曜の属する月にまとめてあります。</p>
+        <div style={{ marginTop: 14 }}><span className={ui.eyebrow}>{icon('menu_book')} Memory & Episode Library</span></div>
+        <h1>日記ライブラリ</h1>
+        <p>AIが記録したサーバーの日記（メモリー）を月ごと・週ごとにまとめて閲覧・検索・編集できます。</p>
       </div>
       <div className={ui.heroActions}>
         <label className={ui.label}>対象サーバー
@@ -119,29 +175,29 @@ const EpisodeLibraryPage: React.FC = () => {
       : !guildId ? <div className={ui.state}>{icon('dns')}<h3>管理できるサーバーがありません</h3><p>Staff権限のあるサーバーでログインしてください。</p></div>
         : <>
           <div className={ui.toolbar}>
-            <label className={ui.searchWrap}>{icon('search')}<input aria-label="出来事を検索" placeholder="キーワードで検索（要約・話者・チャンネル）" value={search} onChange={e => setSearch(e.target.value)} /></label>
+
+            <label className={ui.searchWrap}>{icon('search')}<input aria-label="日記・出来事を検索" placeholder="キーワードで検索（日記・タイトル・チャンネル）" value={search} onChange={e => setSearch(e.target.value)} /></label>
             {library ? <span className={ui.muted} role="status">
               {searching
-                ? `「${appliedQuery}」に一致する出来事 ${library.matched} 件（全 ${library.total} 件）`
-                : `${selected?.name ?? ''} の出来事 全 ${library.total} 件`}
+                ? `「${appliedQuery}」に一致 ${library.matched} 件（全 ${library.total} 件）`
+                : `${selected?.name ?? ''} 日記 ${totalDiaries} 件`}
             </span> : null}
           </div>
 
-          {!library ? <div className={ui.state} role="status">{icon('hourglass_top')}<p>出来事を読み込んでいます…</p></div>
+          {!library ? <div className={ui.state} role="status">{icon('hourglass_top')}<p>ライブラリを読み込んでいます…</p></div>
             : library.total === 0 ? <div className={ui.panel}><div className={ui.emptyInner}>
               <div className={ui.emptyIcon}>{icon('menu_book')}</div>
-              <h3>まだ出来事が記録されていません</h3>
-              <p>dot常駐の観測や過去履歴の取り込みで出来事が記録されると、ここに月ごと・週ごとに並びます。</p>
+              <h3>まだ日記が記録されていません</h3>
+              <p>通常のサーバー会話が蓄積されると、ここに日記が月ごと・週ごとに並びます。</p>
             </div></div>
-              : searching && library.matched === 0 ? <div className={ui.panel}><div className={ui.emptyInner}>
+              : visibleMonths.length === 0 ? <div className={ui.panel}><div className={ui.emptyInner}>
                 <div className={ui.emptyIcon}>{icon('search_off')}</div>
-                <h3>一致する出来事はありません</h3>
-                <p>「{appliedQuery}」を含む出来事は見つかりませんでした。検索条件を変えてみてください。</p>
+                <h3>一致する記録はありません</h3>
+                <p>{searching ? `「${appliedQuery}」を含む記録は見つかりませんでした。` : '選択したタブに該当する記録がまだありません。'}</p>
               </div></div>
-                : library.months.map((month, index) => (
+                : visibleMonths.map((month, index) => (
                   <CollapsibleSection
-                    // 検索中は一致した月をすべて開く（条件が変わるたびに開き直す）。
-                    key={searching ? `${month.key}:${appliedQuery}` : month.key}
+                    key={searching ? `${month.key}:${appliedQuery}:${filter}` : `${month.key}:${filter}`}
                     eyebrow={<span className={ui.eyebrow}>{icon('calendar_month')} {month.key}</span>}
                     title={month.label}
                     badge={<span className={ui.badge}>{icon('event_note')} {month.count} 件</span>}
@@ -154,7 +210,37 @@ const EpisodeLibraryPage: React.FC = () => {
                           <span className={ui.badge}>{week.count} 件</span>
                         </div>
                         <div className={styles.episodeList}>
-                          {week.episodes.map(item => <article className={styles.episodeItem} key={item.id}>
+                          {week.diaries.map(diary => <article className={styles.episodeItem} key={`diary:${diary.id}`}>
+                            <div className={styles.episodeMeta}>
+                              <span className={ui.badge}>{icon('auto_stories')} 日記</span>
+                              <span className={styles.episodeDate}>{diary.dateLabel}</span>
+                              <span className={styles.episodeActor}>{diary.title}</span>
+                              {diary.channelName ? <span className={styles.episodeChannel}>#{diary.channelName}</span> : null}
+                              {diary.editedByStaff ? <span className={ui.muted}>（Staff編集済み）</span> : null}
+                              <div className={styles.diaryActions}>
+                                <button type="button" className={ui.button} style={{ padding: '4px 10px', fontSize: 12 }}
+                                  disabled={saving} onClick={() => { setEditingDiaryId(diary.id); setEditDraft(diary.content); }}>
+                                  編集
+                                </button>
+                                <button type="button" className={ui.buttonDanger} style={{ padding: '4px 10px', fontSize: 12 }}
+                                  disabled={saving} onClick={() => void deleteDiary(diary.id)}>
+                                  削除
+                                </button>
+                              </div>
+                            </div>
+                            {editingDiaryId === diary.id ? (
+                              <div style={{ marginTop: 8 }}>
+                                <textarea className={ui.textarea} rows={5} value={editDraft} onChange={e => setEditDraft(e.target.value)} />
+                                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                                  <button type="button" className={ui.buttonPrimary} disabled={saving} onClick={() => void saveDiary(diary.id)}>保存</button>
+                                  <button type="button" className={ui.button} disabled={saving} onClick={() => setEditingDiaryId(null)}>キャンセル</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className={styles.diaryMarkdown}><MarkdownView content={diary.content} variant="compact" /></div>
+                            )}
+                          </article>)}
+                          {week.episodes.map(item => <article className={styles.episodeItem} key={`ep:${item.id}`}>
                             <div className={styles.episodeMeta}>
                               <span className={styles.episodeDate}>{item.dateLabel} {item.timeLabel}</span>
                               <span className={styles.episodeActor}>{item.actor}</span>

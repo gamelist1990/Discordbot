@@ -182,7 +182,7 @@ async function main() {
 
         // Staff AI dotモードの常駐参加（dotモードONの間だけ会話に混ざる）
         try {
-            const dotAmbient = await import('./core/ai/StaffAIDotAmbient.js');
+
             let excludedChannelIds: string[] = [];
             try {
                 const loader = await import('./integrations/guild890315487962095637/Loader.js');
@@ -190,7 +190,13 @@ async function main() {
                     excludedChannelIds = [loader.CHAT_AI_CHANNEL_ID];
                 }
             } catch { /* 連携側の定数が読めなくても常駐dotは継続する */ }
-            dotAmbient.initializeStaffAIDotAmbient(botClient.client, { excludedChannelIds });
+            if (process.env.DOT_RESIDENT_LEGACY === '1') {
+                const legacy = await import('./core/ai/StaffAIDotAmbient.js');
+                legacy.initializeStaffAIDotAmbient(botClient.client, { excludedChannelIds });
+            } else {
+                const resident = await import('./core/ai/DiscordResidentDot.js');
+                resident.initializeDiscordResidentDot(botClient.client, { excludedChannelIds });
+            }
         } catch (error) {
             Logger.warn('[DotAmbient] 初期化に失敗しました（Botは継続します）:', error);
         }
@@ -205,12 +211,14 @@ async function main() {
             Logger.warn('[DotStatus] 初期化に失敗しました（Botは継続します）:', error);
         }
 
-        // 出来事の長期記憶の初期構築（メインギルドの過去履歴から抽出。通常運用はブロックしない）
-        try {
-            const episodeBackfill = await import('./core/ai/GuildEpisodeBackfill.js');
-            episodeBackfill.startGuildEpisodeBackfill(botClient.client);
-        } catch (error) {
-            Logger.warn('[EpisodeBackfill] 初期化に失敗しました（Botは継続します）:', error);
+        // 出来事の長期記憶の初期構築（通常は無効: 必要な場合のみ PEX_ENABLE_EPISODE_BACKFILL=true で有効化）
+        if (process.env.PEX_ENABLE_EPISODE_BACKFILL === 'true') {
+            try {
+                const episodeBackfill = await import('./core/ai/GuildEpisodeBackfill.js');
+                episodeBackfill.startGuildEpisodeBackfill(botClient.client);
+            } catch (error) {
+                Logger.warn('[EpisodeBackfill] 初期化に失敗しました（Botは継続します）:', error);
+            }
         }
 
         // 設定サーバーを起動
@@ -269,7 +277,8 @@ async function shutdown(): Promise<void> {
     if (stopStaffAIScheduler) await stopStaffAIScheduler();
 
     try {
-        const { dotStatusDashboard } = await import('./core/status/DotStatusDashboard.js');
+        const { a8InferenceDashboard, dotStatusDashboard } = await import('./core/status/DotStatusDashboard.js');
+        a8InferenceDashboard.stop();
         dotStatusDashboard.stop();
         const { dotStatusStats } = await import('./core/status/DotStatusStats.js');
         await dotStatusStats.flush();

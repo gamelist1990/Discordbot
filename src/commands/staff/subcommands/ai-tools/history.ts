@@ -60,17 +60,23 @@ export const fetchMessageLinkDefinition: OpenAITool = {
     type: 'function',
     function: {
         name: 'fetch_message_link_context',
-        description: 'Discord のメッセージリンク（https://discord.com/channels/...）の対象メッセージと周辺の文脈を取得します',
+        description: 'Discord のメッセージリンク（https://discord.com/channels/サーバー/チャンネル/メッセージ）の対象メッセージと周辺の文脈を取得する。`<#...>` やチャンネルIDはチャンネルメンションでありメッセージリンクではないので渡さない（チャンネルの中身は read_staff_channel 等で読む）。',
         parameters: {
             type: 'object',
             properties: {
-                url: { type: 'string', description: 'メッセージリンク（必須）' },
+                url: { type: 'string', description: 'メッセージリンク（必須）。形式: https://discord.com/channels/<server>/<channel>/<message>' },
                 context_limit: { type: 'number', description: '周辺メッセージの取得上限（周辺含め最大100）', default: 5 }
             },
             required: ['url']
         }
     }
 };
+
+/** A channel mention is a channel reference, never a message link. */
+export function channelMentionId(input: string): string | undefined {
+    const mention = /^<#(\d{17,20})>$/u.exec(input.trim());
+    return mention?.[1];
+}
 
 export const fetchMessageLinkHandler: ToolHandler = async (args: { url: string, context_limit?: number }, context?: any) => {
     try {
@@ -79,6 +85,23 @@ export const fetchMessageLinkHandler: ToolHandler = async (args: { url: string, 
 
         const url = (args.url || '').trim();
         if (!url) return { error: 'url を指定してください' };
+
+        // A channel mention or channel-only link selects a channel. Report the
+        // channel honestly instead of a false "invalid message link" that makes
+        // the model narrate a failed fetch.
+        const mentionedChannelId = channelMentionId(url);
+        const channelOnly = /^https?:\/\/discord(?:app)?\.com\/channels\/(\d{17,20})\/(\d{17,20})\/?(?:[?#].*)?$/i.exec(url);
+        const mentionedChannel = mentionedChannelId ?? channelOnly?.[2];
+        if (mentionedChannel) {
+            return {
+                error: `これはチャンネルメンション（チャンネルID ${mentionedChannel}）であり、メッセージリンクではありません。`
+                    + `メッセージ単体を取得するには https://discord.com/channels/${channelOnly?.[1] ?? interaction.guildId}/${mentionedChannel}/<メッセージID> の形で指定してください。`
+                    + 'チャンネルの中身を見る場合は read_staff_channel / collect_channel_history / search_channel_messages を使います。',
+                channel_id: mentionedChannel,
+                channel_mention: true,
+                current_channel: mentionedChannel === interaction.channelId,
+            };
+        }
 
         // パース: /channels/<guildId>/<channelId>/<messageId>
         const re = /discord(?:app)?\.com\/channels\/(\d+|@me)\/(\d+)\/(\d+)/i;

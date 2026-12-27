@@ -1,4 +1,5 @@
 import { OpenAIChatCompletionMessage } from '../../types/openai.js';
+import type { StaffContinuationOffer } from './StaffAIContinuation.js';
 
 export interface AIConversationEntry {
     id: string;
@@ -10,6 +11,12 @@ export interface AIConversationEntry {
     prompt: string;
     response?: string;
     incomplete?: boolean;
+    staffPost?: { channelId: string; messageId: string; kind: 'poem' | 'text' };
+    staffPostState?: 'not_sent'|'sent'|'unknown';
+    staffReplyMessageId?: string;
+    staffParentReplyId?: string;
+    staffContinuation?: StaffContinuationOffer;
+    staffChannelFollowup?: { channelId: string; startedAt: number; verified?: true };
 }
 
 export interface ChannelConversationMessage {
